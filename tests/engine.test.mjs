@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {tokenize,wordCount,makeCloze,scoreCloze,alignDictation,generateOfflineTask} from '../lib/training.js';
 import {validateChart,validateTask,validateEvaluation,validateAIInput,buildEvaluationPrompt} from '../lib/ai-contracts.js';
 import {createSyncClient,mergeRecords,AUTH_KEY} from '../lib/sync.js';
-import {createHandler,originIsAllowed,readBoundedJSON,selectSupabasePublicKey} from '../supabase/functions/ielts-ai/handler.js';
+import {createHandler,originIsAllowed,readBoundedJSON,selectSupabasePublicKey,sanitizeUsage} from '../supabase/functions/ielts-ai/handler.js';
 
 test('tokenization is lossless and handles years, percentages, contractions and hyphens',()=>{
   const text="In 1990, don't re-use 25.5% of it.\n\nThat’s fine!";
@@ -132,6 +132,26 @@ test('Edge request quota is checked persistently before paid API and generated r
   assert.ok(calls[1].url.includes('reserve_quota'));assert.equal(calls[2].url,'https://api.openai.com/v1/chat/completions');
   const rateLimited=createHandler(env,{fetchImpl:async url=>url.endsWith('/user')?response({id:'user-1'}):response({allowed:false,reason:'daily'})});
   const denied=await rateLimited(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));assert.equal(denied.status,429);
+});
+test('Edge returns only valid reported usage and succeeds when usage is absent or malformed',async()=>{
+  const valid={prompt_tokens:1643,completion_tokens:887,total_tokens:2530,prompt_tokens_details:{cached_tokens:1024,private_detail:'do-not-return'},completion_tokens_details:{reasoning_tokens:0,private_detail:'do-not-return'},private_detail:'do-not-return'};
+  const expected={prompt_tokens:1643,completion_tokens:887,total_tokens:2530,prompt_tokens_details:{cached_tokens:1024},completion_tokens_details:{reasoning_tokens:0}};
+  assert.deepEqual(sanitizeUsage(valid),expected);
+  assert.equal(sanitizeUsage(undefined),undefined);
+  assert.equal(sanitizeUsage({}),undefined);
+  assert.equal(sanitizeUsage({prompt_tokens:'123',completion_tokens:-1,total_tokens:Infinity,prompt_tokens_details:{cached_tokens:0.5},completion_tokens_details:{reasoning_tokens:Number.MAX_SAFE_INTEGER+1}}),undefined);
+  assert.deepEqual(sanitizeUsage({prompt_tokens:0,completion_tokens:null,total_tokens:'0',prompt_tokens_details:[],completion_tokens_details:{reasoning_tokens:12}}),{prompt_tokens:0,completion_tokens_details:{reasoning_tokens:12}});
+  for(const usage of [undefined,valid,{prompt_tokens:'123',completion_tokens:-1,total_tokens:1.5},'invalid']){
+    const handler=createHandler(env,{fetchImpl:async url=>{
+      if(url.endsWith('/auth/v1/user'))return response({id:'user-1'});
+      if(url.endsWith('/rpc/ielts_ai_reserve_quota'))return response({allowed:true});
+      return response({usage,provider_private:'do-not-return',choices:[{finish_reason:'stop',message:{content:JSON.stringify({task:2,title:'Practice',topic:'Education',questionType:'Opinion',prompt:'Should schools teach practical skills? Write at least 250 words.'})}}]});
+    }});
+    const result=await handler(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));
+    assert.equal(result.status,200);const body=await result.json();assert.equal(body.result.origin,'ai');
+    if(usage===valid)assert.deepEqual(body.usage,expected);else assert.equal(Object.hasOwn(body,'usage'),false);
+    assert.ok(!JSON.stringify(body).includes('do-not-return'));
+  }
 });
 test('Edge denies authenticated accounts outside the AI allowlist before calling the model',async()=>{
   const calls=[];

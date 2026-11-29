@@ -21,6 +21,21 @@ export function classifyProvider429(payload) {
     code:'provider_429_unknown',message:'OpenAI API 返回 429：可能是额度不足或暂时限流，暂未确定具体原因。请检查账户状态后再试。',
   };
 }
+export function sanitizeUsage(value) {
+  try {
+    if(!value||typeof value!=='object'||Array.isArray(value))return undefined;
+    const clean={};
+    for(const key of ['prompt_tokens','completion_tokens','total_tokens']){
+      if(Number.isSafeInteger(value[key])&&value[key]>=0)clean[key]=value[key];
+    }
+    for(const [group,key] of [['prompt_tokens_details','cached_tokens'],['completion_tokens_details','reasoning_tokens']]){
+      const details=value[group];
+      if(details&&typeof details==='object'&&!Array.isArray(details)&&Number.isSafeInteger(details[key])&&details[key]>=0)clean[group]={[key]:details[key]};
+    }
+    // Missing counts remain missing; never calculate or fabricate provider usage.
+    return Object.keys(clean).length?clean:undefined;
+  } catch{return undefined;}
+}
 function isPublishableKey(value) {
   return typeof value==='string'&&value.length<=300&&/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(value);
 }
@@ -121,7 +136,8 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch}={}) {
       if(choice?.finish_reason!=='stop')return fail(502,'incomplete_response','AI 返回不完整，请减少一次提交内容后重试。');
       const raw=JSON.parse(choice.message.content);
       const result=action==='generate'?validateTask(raw,input.source.task):validateEvaluation(raw,input);
-      return json({result,model});
+      const usage=sanitizeUsage(data.usage);
+      return json({result,model,...(usage?{usage}:{})});
     } catch{return fail(502,'invalid_model_output','AI 返回的数据不完整或不符合题目要求，本次未保存为有效结果。请重试。');}
   };
 }
