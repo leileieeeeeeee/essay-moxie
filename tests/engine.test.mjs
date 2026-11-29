@@ -145,6 +145,34 @@ test('Edge denies authenticated accounts outside the AI allowlist before calling
   assert.equal(result.status,403);assert.equal((await result.json()).error.code,'ai_access_denied');
   assert.equal(calls.length,2);assert.ok(!calls.includes('https://api.openai.com/v1/chat/completions'));
 });
+test('Edge distinguishes known provider 429 causes without exposing provider content',async()=>{
+  const cases=[
+    {code:'credit_balance_exhausted',type:'insufficient_quota',expectedCode:'provider_quota',message:/可用余额/},
+    {code:'organization_spend_limit_exceeded',type:'insufficient_quota',expectedCode:'provider_quota',message:/组织.*支出/},
+    {code:'project_spend_limit_exceeded',type:'insufficient_quota',expectedCode:'provider_quota',message:/项目.*支出/},
+    {code:'organization_usage_limit_exceeded',type:'insufficient_quota',expectedCode:'provider_quota',message:/组织.*用量/},
+    {code:'insufficient_quota',expectedCode:'provider_quota',message:/余额不足或账户额度/},
+    {code:'billing_hard_limit_reached',expectedCode:'provider_quota',message:/计费用量上限/},
+    {code:'rate_limit_exceeded',type:'insufficient_quota',expectedCode:'provider_rate_limit',message:/稍后重试/},
+    {code:'slow_down',expectedCode:'provider_rate_limit',message:/稍后重试/},
+    {code:'unrecognized-code',type:'insufficient_quota',expectedCode:'provider_quota',message:/余额不足或账户额度/},
+    {code:'unrecognized-code',type:'unrecognized-type',expectedCode:'provider_429_unknown',message:/暂未确定/},
+  ];
+  for(const item of cases){
+    const handler=createHandler(env,{fetchImpl:async url=>{
+      if(url.endsWith('/auth/v1/user'))return response({id:'user-1'});
+      if(url.endsWith('/rpc/ielts_ai_reserve_quota'))return response({allowed:true});
+      return response({error:{code:item.code,type:item.type,message:'never-return-provider-raw-message',secret:'never-return-secret'}},429);
+    }});
+    const result=await handler(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));
+    assert.equal(result.status,429);const text=await result.text(),body=JSON.parse(text);
+    assert.equal(body.error.code,item.expectedCode);assert.match(body.error.message,item.message);
+    assert.ok(!text.includes('never-return'));assert.ok(!text.includes('unrecognized-code'));
+  }
+  const malformed=createHandler(env,{fetchImpl:async url=>url.endsWith('/auth/v1/user')?response({id:'user-1'}):url.endsWith('/rpc/ielts_ai_reserve_quota')?response({allowed:true}):new Response('non-json-private-upstream-error',{status:429})});
+  const result=await malformed(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));
+  assert.equal(result.status,429);const body=await result.json();assert.equal(body.error.code,'provider_429_unknown');assert.ok(!JSON.stringify(body).includes('private-upstream'));
+});
 test('Edge body limit and Task1 missing image fail before quota or inference',async()=>{
   await assert.rejects(()=>readBoundedJSON(new Request('https://x.invalid',{method:'POST',body:'{"x":"long"}'}),5),/过大/);
   let calls=0;const handler=createHandler(env,{fetchImpl:async()=>{calls++;return response({id:'user-1'});}});
