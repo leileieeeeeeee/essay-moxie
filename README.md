@@ -28,7 +28,7 @@ npm test
 
 ## AI 接入
 
-详见 [部署说明](supabase/AI_SETUP.md) 和网页 [SETUP.html](SETUP.html)。需要在原 Supabase 项目部署 SQL 额度函数、Edge Function，并设置服务端 OPENAI_API_KEY。密钥不放在源码、前端或备份中。模型出题和评价使用账号API额度，ChatGPT聊天不会自动变成网页后台。
+详见 [部署说明](supabase/AI_SETUP.md) 和网页 [SETUP.html](SETUP.html)。原 Supabase 项目的账号权限、持久限额与 `ielts-ai` Edge Function 已于 2026-11-29 部署，真实 HTTP 权限检查和数据库限额检查已通过。现有个人账号具备 AI 使用权限，后续注册账号不会自动开通。还需核实服务端 `OPENAI_API_KEY` 与模型账户额度，完成首次真实出题和评价。密钥不放在源码、前端或备份中。
 
 网页健康检查只确认服务端配置，不会假称已验证API额度。小作文评价提交题目原图与用户作文；图表证据不足时不能给出可靠的完整分数估计。
 

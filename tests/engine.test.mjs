@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {tokenize,wordCount,makeCloze,scoreCloze,alignDictation,generateOfflineTask} from '../lib/training.js';
 import {validateChart,validateTask,validateEvaluation,validateAIInput,buildEvaluationPrompt} from '../lib/ai-contracts.js';
 import {createSyncClient,mergeRecords,AUTH_KEY} from '../lib/sync.js';
-import {createHandler,originIsAllowed,readBoundedJSON} from '../supabase/functions/ielts-ai/handler.js';
+import {createHandler,originIsAllowed,readBoundedJSON,selectSupabasePublicKey} from '../supabase/functions/ielts-ai/handler.js';
 
 test('tokenization is lossless and handles years, percentages, contractions and hyphens',()=>{
   const text="In 1990, don't re-use 25.5% of it.\n\nThat’s fine!";
@@ -92,7 +92,16 @@ test('sync refresh is serialized and first merge retains a dirty local conflict'
   assert.equal(merged[0].payload.essay,'local');assert.equal(merged[0].conflict.remote.payload.essay,'remote');
 });
 
-const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_ANON_KEY:'public-test-key',OPENAI_API_KEY:'secret-only-in-server',OPENAI_MODEL:'gpt-4.1-mini'};
+const legacyAnon='eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.test-signature';
+const env={SUPABASE_URL:'https://example.supabase.co',SUPABASE_ANON_KEY:legacyAnon,OPENAI_API_KEY:'secret-only-in-server',OPENAI_MODEL:'gpt-4.1-mini'};
+test('Edge selects modern default publishable key and never substitutes privileged keys',()=>{
+  const defaultKey='sb_publishable_default_12345678901234567890';
+  const namedKey='sb_publishable_named_12345678901234567890';
+  assert.equal(selectSupabasePublicKey({SUPABASE_PUBLISHABLE_KEYS:JSON.stringify({named:namedKey,default:defaultKey}),SUPABASE_ANON_KEY:legacyAnon}),defaultKey);
+  assert.equal(selectSupabasePublicKey({SUPABASE_PUBLISHABLE_KEYS:JSON.stringify({default:'sb_secret_12345678901234567890',named:namedKey})}),namedKey);
+  assert.equal(selectSupabasePublicKey({SUPABASE_PUBLISHABLE_KEYS:'invalid JSON',SUPABASE_ANON_KEY:legacyAnon}),legacyAnon);
+  assert.equal(selectSupabasePublicKey({SUPABASE_PUBLISHABLE_KEY:'sb_secret_12345678901234567890',SUPABASE_ANON_KEY:'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.signature'}),'');
+});
 const origin='https://leileieeeeeeee.github.io';
 const post=(body,extra={})=>new Request('https://example.supabase.co/functions/v1/ielts-ai',{method:'POST',headers:{Origin:origin,Authorization:'Bearer session-token','Content-Type':'application/json',...extra},body:JSON.stringify(body)});
 test('Edge rejects wrong origins and missing/invalid auth before model calls',async()=>{
@@ -123,6 +132,18 @@ test('Edge request quota is checked persistently before paid API and generated r
   assert.ok(calls[1].url.includes('reserve_quota'));assert.equal(calls[2].url,'https://api.openai.com/v1/chat/completions');
   const rateLimited=createHandler(env,{fetchImpl:async url=>url.endsWith('/user')?response({id:'user-1'}):response({allowed:false,reason:'daily'})});
   const denied=await rateLimited(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));assert.equal(denied.status,429);
+});
+test('Edge denies authenticated accounts outside the AI allowlist before calling the model',async()=>{
+  const calls=[];
+  const handler=createHandler(env,{fetchImpl:async url=>{
+    calls.push(url);
+    if(url.endsWith('/auth/v1/user'))return response({id:'unapproved-user'});
+    if(url.endsWith('/rpc/ielts_ai_reserve_quota'))return response({allowed:false,reason:'account'});
+    throw new Error('An unapproved account must never reach a paid model endpoint.');
+  }});
+  const result=await handler(post({action:'generate',input:{source:{task:2,prompt:'Education'}}}));
+  assert.equal(result.status,403);assert.equal((await result.json()).error.code,'ai_access_denied');
+  assert.equal(calls.length,2);assert.ok(!calls.includes('https://api.openai.com/v1/chat/completions'));
 });
 test('Edge body limit and Task1 missing image fail before quota or inference',async()=>{
   await assert.rejects(()=>readBoundedJSON(new Request('https://x.invalid',{method:'POST',body:'{"x":"long"}'}),5),/过大/);

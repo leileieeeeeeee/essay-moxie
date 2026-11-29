@@ -3,6 +3,29 @@ import {validateAIInput,validateTask,validateEvaluation,buildGenerationPrompt,bu
 const DEFAULT_ORIGINS = ['https://leileieeeeeeee.github.io','https://jamin-ielts-writing-studio.tender-vole-1653.chatgpt.site'];
 const SAFE_MODEL = /^[a-zA-Z0-9._-]{1,100}$/;
 const MAX_BODY_BYTES = 6_000_000;
+function isPublishableKey(value) {
+  return typeof value==='string'&&value.length<=300&&/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(value);
+}
+function isLegacyAnonKey(value) {
+  if(typeof value!=='string'||value.length>4000||!/^[-A-Za-z0-9_]+\.[-A-Za-z0-9_]+\.[-A-Za-z0-9_]+$/.test(value))return false;
+  try {
+    const segment=value.split('.')[1].replace(/-/g,'+').replace(/_/g,'/');
+    return JSON.parse(atob(segment.padEnd(Math.ceil(segment.length/4)*4,'='))).role==='anon';
+  } catch{return false;}
+}
+export function selectSupabasePublicKey(env={}) {
+  // Modern managed Supabase environments provide a dictionary, not a plain key.
+  let keys;
+  try {keys=JSON.parse(env.SUPABASE_PUBLISHABLE_KEYS||'null');}catch{keys=null;}
+  if(keys&&typeof keys==='object'&&!Array.isArray(keys)) {
+    if(isPublishableKey(keys.default))return keys.default;
+    for(const name of Object.keys(keys).sort())if(isPublishableKey(keys[name]))return keys[name];
+  }
+  if(isPublishableKey(env.SUPABASE_PUBLISHABLE_KEY))return env.SUPABASE_PUBLISHABLE_KEY;
+  if(isPublishableKey(env.SUPABASE_ANON_KEY)||isLegacyAnonKey(env.SUPABASE_ANON_KEY))return env.SUPABASE_ANON_KEY;
+  // Never fall back to a service-role/secret key for caller-scoped requests.
+  return '';
+}
 export function originIsAllowed(origin,extraOrigins='',allowLocal=false) {
   if(!origin)return false;
   const allowed=new Set([...DEFAULT_ORIGINS,...extraOrigins.split(',').map(s=>s.trim()).filter(Boolean)]);
@@ -23,7 +46,7 @@ export async function readBoundedJSON(request,maxBytes=MAX_BODY_BYTES) {
 }
 export function createHandler(env={}, {fetchImpl=globalThis.fetch}={}) {
   const supabaseURL=String(env.SUPABASE_URL||'').replace(/\/$/,'');
-  const supabaseKey=env.SUPABASE_ANON_KEY||env.SUPABASE_PUBLISHABLE_KEY||'';
+  const supabaseKey=selectSupabasePublicKey(env);
   const model=env.OPENAI_MODEL||'gpt-4.1-mini';
   return async function handler(request) {
     const origin=request.headers.get('Origin')||'';
@@ -55,6 +78,7 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch}={}) {
       const quotaResponse=await fetchImpl(`${supabaseURL}/rest/v1/rpc/ielts_ai_reserve_quota`,{method:'POST',headers:{apikey:supabaseKey,Authorization:authorization,'Content-Type':'application/json'},body:'{}',signal:AbortSignal.timeout(10000)});
       if(!quotaResponse.ok)return fail(503,'quota_not_configured','AI 使用额度表尚未初始化，请先部署配套数据库迁移。');
       const quota=await quotaResponse.json();
+      if(quota?.allowed!==true&&quota?.reason==='account')return fail(403,'ai_access_denied','当前账号尚未开通 AI 练习权限。');
       if(!quota||quota.allowed!==true)return fail(429,'rate_limit',quota?.reason==='daily'?'今日 AI 练习请求已达到 30 次，请明天再试。':'一分钟内请求过多，请稍后再试。');
     } catch{return fail(503,'quota_unavailable','暂时无法核对 AI 请求额度，请稍后重试。');}
     const prompt=action==='generate'?buildGenerationPrompt(input.source):buildEvaluationPrompt(input);
