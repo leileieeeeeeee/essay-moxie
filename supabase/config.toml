@@ -1,0 +1,4 @@
+[functions.ielts-ai]
+# Custom verification calls the Auth /user endpoint for modern and legacy JWTs.
+# This does not make the handler anonymous: it rejects every unverified caller.
+verify_jwt = false

@@ -1,0 +1,8 @@
+{
+  "name": "jamin-ielts-writing-studio",
+  "version": "4.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal IELTS Academic writing practice with source-grounded model essays and contextual vocabulary.",
+  "scripts": {"test": "node --test tests/*.test.mjs"}
+}

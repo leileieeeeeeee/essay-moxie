@@ -1,8 +1,16 @@
 {
-  "name": "Essay 默写",
-  "short_name": "Essay默写",
+  "name": "Jamin · 雅思写作训练",
+  "short_name": "雅思写作室",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#f5f7fb",
-  "theme_color": "#f5f7fb"
+  "background_color": "#f5f5ef",
+  "theme_color": "#254d43",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
 }

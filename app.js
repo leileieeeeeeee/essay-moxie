@@ -1,425 +1,138 @@
-const SUPABASE_URL='https://jszwddbnryqumbyxopzh.supabase.co';
-const SUPABASE_KEY='sb_publishable_UguHYWQ7TJh-TQrbd8UkNw_7JVSRPAg';
-const KEY='essay-moxie-v2',AUTH_KEY='essay-moxie-auth-v1';
-const DEFAULT="In today’s fast-changing society, there is an ongoing debate about whether experiential learning can be effective in formal education. While some people believe that experiential learning is beneficial in high schools and colleges, others disagree with this idea. In this essay, I will explain why I strongly agree with this statement and provide examples to support my position.\n\nFirstly, experiential learning helps students develop practical abilities. This is because hands-on experience allows students to apply theoretical knowledge in real situations. Moreover, experiential learning can improve students’ competitiveness in the job market. Additionally, it helps students gain a deeper understanding of knowledge. For example, conducting experiments is an essential part of learning physics because students can observe scientific principles directly rather than simply reading about them in textbooks.\n\nOn the other hand, in some cases, some people believe that experiential learning is not efficient. For instance, it often requires more time and resources than traditional classroom teaching. However, this view overlooks the fact that experiential learning usually produces better learning outcomes and helps students retain knowledge for a longer period of time.\n\nIn conclusion, while it is true that experiential learning may require additional time and effort, its benefits far outweigh the drawbacks. Therefore, I strongly agree that experiential learning is beneficial in high schools and colleges because it promotes practical skills, deeper understanding, and greater competitiveness in the job market.";
-const $=id=>document.getElementById(id),now=()=>new Date().toISOString();
-const uid=()=>crypto.randomUUID?crypto.randomUUID():'id-'+Date.now()+'-'+Math.random().toString(16).slice(2);
-let state=JSON.parse(localStorage.getItem(KEY)||'null')||{essays:[{id:'demo',title:'Experiential Learning',text:DEFAULT,history:[],wrong:{},createdAt:now()}],current:'demo'};
-let auth=JSON.parse(localStorage.getItem(AUTH_KEY)||'null');
-let pct=40,answers=[],editing=null,deleteTarget=null,wrongPriority=false,syncing=false,practiceSignature='';
+import {wordCount,makeCloze,scoreCloze,alignDictation,generateOfflineTask} from './lib/training.js';
+import {requestAI,buildGenerationPrompt,buildEvaluationPrompt} from './lib/ai.js';
+import {createSyncClient} from './lib/sync.js';
+import {loadState,saveState,migrateLegacy,uid,markRecord,applyRecord,backupData,validateBackup,normalizeWord,wordKey,exportWordsTxt} from './ui/state.js';
+import {esc,renderChart} from './ui/charts.js';
 
-const VIEW_KEY='essay-moxie-library-view-v1';
-const DEFAULT_VIEW={search:'',group:'',tag:'',recent:'all',practice:'all',sort:'date-desc'};
-let libraryView;
-try{libraryView={...DEFAULT_VIEW,...JSON.parse(localStorage.getItem(VIEW_KEY)||'{}')}}catch{libraryView={...DEFAULT_VIEW}}
-const titleCollator=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'});
+const $=id=>document.getElementById(id);
+let state=loadState();migrateLegacy(state);
+let corpus,essays=[],view='home',selected=state.selected,workTab='read',rate=25,scope='all',hint=true,fullMode=false,seed=1;
+let filter={q:'',type:'',topic:''},wordSearch='',currentCloze=null,currentClozeKey='',recallResult=null,latestEvaluation=null;
+let busy=null,abortController=null,syncing=false,syncLabel='本机已保存',aiState='unknown',aiMessage='',saveTimer,toastTimer,selectionSnapshot=null,pendingImport=null;
+const sync=createSyncClient({onAuthChange:()=>updateIndicators()});
+const ICONS={home:'M3 10 12 3l9 7M5 9v12h14V9M9 21v-8h6v8',chart:'M4 3v18h17M8 16v-5M13 16V6M18 16v-8',pen:'m15 5 4 4M4 20l4-1L20 7a3 3 0 0 0-4-4L4 15z',clock:'M12 8v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',book:'M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1zm0 0v15',settings:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M9 3l-1 3-3 1v3l-2 2 2 2v3l3 1 1 3h6l1-3 3-1v-3l2-2-2-2V7l-3-1-1-3z',arrow:'M5 12h14m-5-5 5 5-5 5',check:'m5 12 4 4L19 6',search:'M21 21l-6-6M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',download:'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',upload:'M12 16V4m-5 5 5-5 5 5M4 17v4h16v-4',spark:'m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5z',close:'m6 6 12 12M6 18 18 6',copy:'M9 8h11v13H9zM15 8V3H4v13h5',refresh:'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M18 18A8 8 0 0 1 5 15',play:'m8 5 11 7-11 7z',pause:'M8 5v14M16 5v14',trash:'M4 7h16M9 7V3h6v4M6 7l1 14h10l1-14M10 11v6M14 11v6',heart:'M12 20 3 11a5 5 0 0 1 9-6 5 5 0 0 1 9 6z'};
+const icon=n=>`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICONS[n]||ICONS.pen}"/></svg>`;
+const button=(action,label,cls='',extra='')=>`<button class="btn ${cls}" data-action="${action}" ${extra}>${label}</button>`;
+const formatDate=d=>new Date(d).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric'});
+const todayKey=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date());
+const fmtTime=sec=>`${Math.floor(Math.max(0,sec)/60).toString().padStart(2,'0')}:${Math.floor(Math.max(0,sec)%60).toString().padStart(2,'0')}`;
+const safeURL=s=>{try{const u=new URL(s);return ['https:','http:'].includes(u.protocol)?u.href:''}catch{return ''}};
+const byId=id=>essays.find(e=>e.id===id);
+const active=()=>byId(selected)||essays[0];
+function persist(){if(!saveState(state))toast('本机存储空间不足，请立即导出备份。',true)}
+function changed(kind,id,data,deletedAt=null){markRecord(state,kind,id,data,deletedAt);scheduleSync();}
+function toast(text,error=false){clearTimeout(toastTimer);$('toast').textContent=text;$('toast').style.background=error?'#8a4738':'#274c43';$('toast').classList.add('visible');toastTimer=setTimeout(()=>$('toast').classList.remove('visible'),error?7000:4200)}
+function navigate(hash){if(location.hash===hash)route();else location.hash=hash}
+function titleFor(){return ({home:'今日训练',task1:'Task 1 · 小作文',task2:'Task 2 · 大作文',history:'我的练习',words:'词句本',settings:'设置',work:'专项训练'})[view]||'今日训练'}
+function modelText(e){return (e.paragraphs||[]).join('\n\n')}
+function getScopeText(e){return scope==='all'?modelText(e):(e.paragraphs[Number(scope)]||'')}
+function recallKey(e){return `${e.id}-recall-${scope}-${rate}-${fullMode?'full':'blanks'}-${seed}`}
+function currentTask(e){return state.generated[e.id]?.question||{...e,origin:'source'}}
+function writingKey(e){return `${e.id}-writing-${currentTask(e).id||'source'}`}
+function draftFor(id){return state.drafts[id]||{id,text:'',answers:{},updatedAt:new Date().toISOString(),timer:null}}
+function setDraft(id,patch){const d={...draftFor(id),...patch,updatedAt:new Date().toISOString()};state.drafts[id]=d;changed('draft',id,d);return d}
+function markStudy(e,step){const old=state.study[e.id]||{id:e.id,steps:[]};const data={...old,steps:[...new Set([...old.steps,step])],lastAt:new Date().toISOString()};state.study[e.id]=data;changed('study',e.id,data)}
+function getProgress(e){return state.study[e?.id]?.steps||[]}
+function examDays(){return Math.max(0,Math.ceil((Date.parse(state.settings.examDate+'T00:00:00+08:00')-Date.parse(todayKey()+'T00:00:00+08:00'))/86400000))}
+function navItem(hash,n,label,count=''){const on=view===hash||(view==='work'&&hash===`task${active()?.task}`);return `<a href="#${hash}" class="${on?'active':''}" ${on?'aria-current="page"':''}>${icon(n)}<span>${label}</span>${count!==''?`<span class="count">${count}</span>`:''}</a>`}
+function render(){if(!corpus)return;const session=sync.getSession();$('app').innerHTML=`<div class="layout"><aside class="sidebar"><a class="brand" href="#home"><span class="brand-mark">J</span><span><span class="brand-name">Jamin 写作室</span><div class="brand-sub">IELTS WRITING STUDIO</div></span></a><div class="nav-label">MY PRACTICE</div><nav class="nav" aria-label="主要导航">${navItem('home','home','今日训练')}${navItem('task1','chart','Task 1 · 小作文',22)}${navItem('task2','pen','Task 2 · 大作文',36)}${navItem('history','clock','我的练习',state.attempts.length)}${navItem('words','book','词句本',state.words.length)}${navItem('settings','settings','设置')}</nav><div class="side-bottom"><div class="exam-card"><div class="tiny muted">距离 ${esc(state.settings.examDate.slice(5).replace('-','月'))}日 · IELTS</div><div class="days">${examDays()}<span>天，一次练好一步</span></div><div class="tiny muted">总分目标 ${esc(state.settings.targetBand)} · 写作专项</div><div class="mini-track"><i style="width:${Math.min(100,Object.keys(state.study).length/58*100)}%"></i></div></div><button class="user-button" data-action="account"><span class="avatar">J</span><span class="grow" style="text-align:left"><b>Jamin</b><div class="tiny muted" id="side-sync">${session?'已登录 · '+esc(syncLabel):'本机模式 · 登录同步'}</div></span>${icon('settings')}</button></div></aside><div class="shell"><header class="topbar"><strong>${titleFor()}</strong><div class="right-part"><span id="ai-indicator"><span class="dot ${aiState==='ready'?'online':''}"></span>${aiState==='ready'?'AI 已连接':aiState==='configured'?'AI 已配置':'AI 待连接'}</span><button class="plain tiny muted" data-action="account" id="sync-indicator">${session?'已登录 · '+esc(syncLabel):'本机已保存 · 登录同步'}</button><span>${new Date().toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'long',day:'numeric',weekday:'long'})}</span></div></header><main class="main" id="main" tabindex="-1">${renderView()}</main></div></div>`;bindInputs();tick();}
+function updateIndicators(){const session=sync.getSession();if($('sync-indicator'))$('sync-indicator').textContent=session?'已登录 · '+syncLabel:'本机已保存 · 登录同步';if($('side-sync'))$('side-sync').textContent=session?'已登录 · '+syncLabel:'本机模式 · 登录同步';if($('ai-indicator'))$('ai-indicator').innerHTML=`<span class="dot ${aiState==='ready'?'online':''}"></span>${aiState==='ready'?'AI 已连接':aiState==='configured'?'AI 已配置':'AI 待连接'}`}
+function renderView(){switch(view){case'task1':return renderLibrary(1);case'task2':return renderLibrary(2);case'work':return renderWorkspace();case'words':return renderWords();case'history':return renderHistory();case'settings':return renderSettings();default:return renderHome()}}
+function nextEssay(task){const rec=task===1?'task1-16':'task2-06';if(!getProgress(byId(rec)).includes('writing'))return byId(rec);return essays.find(e=>e.task===task&&e.modelAvailable&&!getProgress(e).includes('writing'))||byId(rec)}
+function focusArt(task){return task===1?`<svg class="art" viewBox="0 0 110 135" fill="none" aria-hidden="true"><path d="M11 12h80v108H11zM23 29h35M23 39h56M23 49h29M24 104V69M24 104h54" stroke="currentColor"/><path d="M29 94 42 85 54 90 67 72 80 61" stroke="currentColor" stroke-width="2.5"/><circle cx="42" cy="85" r="3" fill="currentColor"/><circle cx="67" cy="72" r="3" fill="currentColor"/><path d="M91 22h10v108H21v-10" stroke="currentColor"/></svg>`:`<svg class="art" viewBox="0 0 110 135" fill="none" aria-hidden="true"><path d="M13 15h75v105H13zM25 35h45M25 47h37M25 59h45M25 71h30M25 83h42M25 95h21" stroke="currentColor"/><path d="m70 104 18-73 10 3-18 73-8 9z" fill="currentColor" opacity=".7"/><path d="m88 31 2-9 10 3-2 9M70 104l10 3" stroke="currentColor"/></svg>`}
+function focusCard(e,task){const steps=getProgress(e);return `<article class="focus-card ${task===2?'dark':''}"><div class="row"><span class="badge task">TASK ${task}</span><span class="tiny muted">${task===1?'观察与比较':'观点与论证'}</span></div>${focusArt(task)}<h2>${esc(e.titleZh)}</h2><div class="en-title">${esc(e.title)}</div><div class="details muted">${task===1?esc(e.id==='task1-16'?'从熟悉的地铁数据入手，抓住总览、极值与分组比较。':e.learningFocus||'观察主要特征，再用清楚的分组与比较组织细节。'):'用一个明确立场，串起论点、解释和具体例子。'}</div><div class="progress-dots">${['read','recall','writing','feedback'].map(x=>`<span class="${steps.includes(x)?'done':''}"></span>`).join('')}</div><div class="foot"><span class="tiny muted">${esc(e.questionTypeZh)} · ${task===1?20:40}分钟写作</span>${button('open-essay',`开始练习 ${icon('arrow')}`,'small',`data-id="${e.id}"`)}</div></article>`}
+function renderHome(){const today=state.attempts.filter(a=>a.createdAt&&new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Shanghai'}).format(new Date(a.createdAt))===todayKey());const practiced=new Set(state.attempts.filter(a=>a.mode==='recall').map(a=>a.essayId)).size;const writing=state.attempts.filter(a=>a.mode==='writing').length;return `<div class="page-heading heading-row"><div><div class="eyebrow">A LITTLE PRACTICE, EVERY DAY</div><h1>把范文，练成自己的表达。</h1><p>今天从一篇小作文、一篇大作文开始。读懂思路，记住表达，再独立写出来。</p></div><span class="badge outline" style="margin-top:10px">Simon 范文 · 雅思专项</span></div><div class="stat-grid">${[['今日完成练习',today.length,'次','check'],['已默写范文',practiced,'/ 57 篇','book'],['独立写作积累',writing,'篇','pen']].map(([label,n,unit,ic])=>`<div class="stat-card"><div><div class="stat-label">${label}</div><div class="stat-number">${n}<span>${unit}</span></div></div><span class="stat-icon">${icon(ic)}</span></div>`).join('')}</div><div class="section-title"><div><h2>今天的两项训练</h2><p>理解一篇，再迁移到一道相似题。</p></div><a class="tiny" href="#task1">浏览全部题目 →</a></div><div class="two-col">${focusCard(nextEssay(1),1)}${focusCard(nextEssay(2),2)}</div><div class="steps-strip">${[['01','读范文','先看总览、分组与论证结构'],['02','渐进默写','25% → 50% → 75% → 全文'],['03','同类练笔','保留写法，换一道新题'],['04','反馈复盘','找出三个最值得改的地方']].map(([n,t,d])=>`<div class="step-item"><span class="step-num">${n}</span><div><b>${t}</b><p>${d}</p></div></div>`).join('')}</div><div class="section-title"><div><h2>最近的练习</h2><p>每一次写下来的内容，都为下一次保留。</p></div><a class="tiny" href="#history">全部记录 →</a></div><div class="activity-list">${state.attempts.length?state.attempts.slice(0,4).map(activityRow).join(''):`<div class="empty">${icon('pen')}<h3>第一篇，从今天开始</h3>打开上面的题目，完成一次默写或写作，记录就会出现在这里。</div>`}</div><p class="footer-note">58道题目 · 56篇完整范文 · 1篇部分范文 · 1题原资料范文错配<br>资料问题已逐题标注；默写匹配率与 AI 参考评分分别记录。</p>`}
+function activityRow(a){const e=byId(a.essayId);return `<div class="activity-row"><div class="row"><span class="stat-icon">${icon(a.mode==='recall'?'book':'pen')}</span><div><div class="title">${esc(e?.titleZh||a.title||'写作练习')}</div><div class="sub">${formatDate(a.createdAt)} · ${a.mode==='recall'?`默写 · ${a.rate}% 挖空`:a.evaluation?'独立写作 · AI 已评价':'独立写作 · 待评价'}</div></div></div><div class="row">${a.mode==='recall'?`<strong class="small good">${Number(a.score||0).toFixed(0)}%</strong>`:a.evaluation?`<span class="badge">参考 ${esc(a.evaluation.overallUnavailable?'总分待核验':a.evaluation.bandRange?.join('–')||a.evaluation.estimatedBand)}</span>`:`<span class="tiny muted">${a.wordCount||wordCount(a.text||'')}词</span>`}${button('open-attempt','查看','small',`data-id="${esc(a.id)}"`)}</div></div>`}
+function renderLibrary(task){const all=essays.filter(e=>e.task===task),types=[...new Set(all.map(e=>e.questionType))],topics=[...new Set(all.map(e=>e.topic))],term=filter.q.toLowerCase();const shown=all.filter(e=>(!filter.type||e.questionType===filter.type)&&(!filter.topic||e.topic===filter.topic)&&(!term||[e.title,e.titleZh,e.prompt,e.topic].join(' ').toLowerCase().includes(term)));return `<div class="page-heading"><div class="eyebrow">${task===1?'OBSERVE · COMPARE · SUMMARISE':'POSITION · EXPLAIN · SUPPORT'}</div><h1>Task ${task} · ${task===1?'小作文专项':'大作文专项'}</h1><p>${task===1?'把数据看懂，把特征写清。原题图表、范文与分段默写放在同一处。':'按题型和话题学习结构，让熟悉的表达服务于新的论点。'}</p></div><div class="filters"><label class="search">${icon('search')}<input id="library-search" class="input" type="search" placeholder="搜索话题、题目或关键词" value="${esc(filter.q)}" aria-label="搜索题目"></label><select id="filter-type" class="input" aria-label="题型"><option value="">所有题型</option>${types.map(t=>`<option value="${esc(t)}" ${filter.type===t?'selected':''}>${esc(all.find(e=>e.questionType===t).questionTypeZh)}</option>`).join('')}</select>${task===2?`<select id="filter-topic" class="input" aria-label="话题"><option value="">所有话题</option>${topics.map(t=>`<option value="${esc(t)}" ${filter.topic===t?'selected':''}>${esc(t)}</option>`).join('')}</select>`:''}</div><div class="row between" style="margin-bottom:17px"><span class="tiny muted">共 ${shown.length} 道题 · ${task===1?'20分钟 / 至少150词':'40分钟 / 至少250词'}</span>${filter.q||filter.type||filter.topic?button('reset-filter','清除筛选','small'):''}</div><div class="library-grid">${shown.length?shown.map(e=>`<article class="essay-card"><div class="row between"><span class="badge task">${String(e.number).padStart(2,'0')} · ${esc(e.questionTypeZh)}</span>${e.sourceStatus==='mismatched'?'<span class="badge warn">原文错配</span>':e.sourceStatus==='partial'?'<span class="badge warm">部分范文</span>':getProgress(e).length?`<span class="badge outline">${getProgress(e).length}/4</span>`:''}</div><h3>${esc(e.titleZh)}</h3><div class="english">${esc(e.title)}</div><p class="prompt-excerpt">${esc(e.prompt)}</p><div class="footer"><span class="source">${esc(e.topic)}${e.modelAvailable?' · '+e.wordCount+'词':' · 原范文停用'}</span>${button('open-essay',`练习 ${icon('arrow')}`,'small',`data-id="${e.id}"`)}</div></article>`).join(''):'<div class="empty">没有符合筛选条件的题目。</div>'}</div><p class="footer-note">保留上传资料原文。来源错误、缺段和未达字数的范文均有单独提示。</p>`}
+function sourceNotice(e){return (e.notes||[]).filter(n=>!n.startsWith('原 PDF 未提供完整文字题干')).map(n=>`<div class="notice warning">${esc(n)}</div>`).join('')}
+function sourceLine(e){return `<div class="source-note">来源：${esc(e.source?.file||'用户资料')} · PDF第${esc(e.source?.pages?.join('、')||'—')}页${e.promptOrigin==='editorial-from-source'?'<br>本题文字描述依据原图整理，原图保持原样。':''}</div>`}
+function promptPanel(e,t=e){const gen=['ai','local'].includes(t.origin);return `<section class="panel"><div class="panel-head"><h3>${gen?'同类练习题':'题目与原图'}</h3><span class="badge ${t.origin==='ai'?'ai':t.origin==='local'?'warm':'task'}">${t.origin==='ai'?'AI 生成练习':t.origin==='local'?'本地规则仿题':`TASK ${e.task}`}</span></div><div class="panel-body"><p class="prompt-text">${esc(t.prompt)}</p>${t.chart?renderChart(t.chart):(t.imagePaths||[]).map((p,i)=>`<img class="task-chart" src="${esc(p)}" alt="${esc(t.titleZh||t.title)}：上传资料原图${i+1}"><div class="source-image-caption"><span>观察主要特征，并作必要的比较。</span><a href="${esc(p)}" target="_blank" rel="noopener">放大原图 ↗</a></div>`).join('')}${gen?`<p class="source-note">训练用模拟题，非官方真题。${t.origin==='local'?'基于规则生成，未调用 AI。':''}</p>`:sourceLine(e)}</div></section>`}
+function renderWorkspace(){const e=active();return `<div class="workspace-heading"><div class="breadcrumb"><a href="#task${e.task}">Task ${e.task} · ${e.task===1?'小作文':'大作文'}</a><span>/</span><span>第 ${e.number} 题</span></div><div class="row between"><div class="row"><span class="badge task">${esc(e.questionTypeZh)}</span><span class="tiny muted">${esc(e.topic)}</span></div>${button('next-essay',`下一题 ${icon('arrow')}`,'small')}</div><h1>${esc(e.titleZh)}</h1><p class="serif muted small">${esc(e.title)}</p></div>${sourceNotice(e)?`<div style="margin-bottom:20px">${sourceNotice(e)}</div>`:''}<div class="work-tabs" role="tablist" aria-label="训练步骤">${[['read','① 读范文'],['recall','② 渐进默写'],['write','③ 同类练笔'],['feedback','④ 反馈复盘']].map(([id,label])=>`<button role="tab" aria-selected="${workTab===id}" class="${workTab===id?'active':''}" data-action="work-tab" data-id="${id}">${label}</button>`).join('')}</div>${workTab==='read'?renderRead(e):workTab==='recall'?renderRecall(e):workTab==='write'?renderWriting(e):renderFeedback(e)}`}
+function renderRead(e){return `<div class="workspace-grid"><div class="stack">${promptPanel(e)}<div class="training-tips"><h3>这一篇，先留意什么？</h3><p>${esc(e.learningFocus||'先找每段的作用，再看关键比较或论证如何展开。')}</p><p>${e.task===1?'先自己说一句总览，再对照范文。不要把全部数字逐项列出来。':'先写出作者的立场与两个主论点，再看解释和例子怎样支撑它们。'}</p></div></div><section class="panel"><div class="panel-head"><h3>范文 · 结构阅读</h3><span class="tiny muted">${e.modelAvailable?`${e.wordCount}词 · ${e.paragraphs.length}段`:'本题原范文停用'}</span></div><div class="panel-body model-text" id="model-text">${e.modelAvailable?e.paragraphs.map((p,i)=>`<div class="model-paragraph" data-paragraph="${i}"><div class="para-label">${String(i+1).padStart(2,'0')} · ${esc(e.paragraphRoles?.[i]||'正文')}</div><p>${esc(p)}</p></div>`).join(''):`<div class="empty"><h3>这篇范文与题目不一致</h3>原资料把“幸福”的范文重复放在了“城市生活”题目下。请使用题干独立写作，或让 AI 生成同类题。</div>`}</div><div class="writing-footer"><span class="grow">${e.modelAvailable?'选中连续词语或一句话，可收藏进词句本。':'原题仍可用于独立练笔。'}</span>${e.modelAvailable?button('save-selection',`${icon('heart')} 收藏选中词句`,'small'):''}${button(e.modelAvailable?'start-recall':'start-writing',e.modelAvailable?`开始默写 ${icon('arrow')}`:`独立写作 ${icon('arrow')}`,'primary small')}</div></section></div>`}
+function renderRecall(e){if(!e.modelAvailable)return `<div class="panel"><div class="empty"><h3>本题范文默写已停用</h3>原资料题文错配，不能用作记忆练习。<div class="spacer"></div>${button('start-writing','用这道题独立写作','primary')}</div></div>`;const key=recallKey(e),text=getScopeText(e);if(currentClozeKey!==key){currentCloze=makeCloze(text,{rate,seed,priorityWords:state.attempts.filter(a=>a.essayId===e.id&&a.mode==='recall').flatMap(a=>(a.wrong||[]).map(w=>w.expected))});currentClozeKey=key;recallResult=null}const draft=draftFor(key);const content=rate===0?`<div class="model-reading">${esc(text)}</div>`:rate===100&&fullMode?`<textarea class="writing-area" id="recall-full" spellcheck="false" autocomplete="off" placeholder="隐藏范文，独立默写。完成后查看逐词对照。">${esc(draft.text||'')}</textarea>`:`<div class="cloze" id="cloze">${currentCloze.tokens.map(t=>t.blank?`<input class="blank" data-blank="${t.index}" aria-label="第 ${t.index+1} 位置填空" style="width:${Math.max(35,t.text.length*8+16)}px" value="${esc(draft.answers?.[t.index]||'')}" placeholder="${hint?esc(t.text[0])+'…':''}" spellcheck="false" autocapitalize="off" autocomplete="off">`:esc(t.text)).join('')}</div>`;return `<section class="panel"><div class="control-bar"><label class="field">练习范围<select id="recall-scope"><option value="all">整篇范文</option>${e.paragraphs.map((p,i)=>`<option value="${i}" ${scope===String(i)?'selected':''}>第${i+1}段 · ${esc(e.paragraphRoles?.[i]||'正文')}</option>`).join('')}</select></label><div class="field"><span>挖空比例</span><div class="rates">${[0,25,50,75,100].map(r=>`<button class="${rate===r?'active':''}" data-action="rate" data-id="${r}">${r===0?'阅读':r+'%'}</button>`).join('')}</div></div><label class="toggle"><input id="recall-hint" type="checkbox" ${hint?'checked':''}>首字母提示</label>${rate===100?`<label class="toggle"><input id="full-mode" type="checkbox" ${fullMode?'checked':''}>自由输入全文</label>`:''}${button('new-blanks',`${icon('refresh')} 换一组空格`,'small',rate===0?'disabled':'')}</div><div class="panel-body" style="${rate===100&&fullMode?'padding:0':''}">${content}</div><div class="writing-footer"><span class="grow">${rate===0?'先读熟这一段，再提高挖空比例。':`共 ${currentCloze.blankCount} 个空 · 空格或 Enter 到下一格 · 空白格按退格返回`}</span>${button('peek-model',`${icon('book')} 查看原文`,'small')}${button('submit-recall',`检查默写 ${icon('check')}`,'primary',rate===0?'disabled':'')}</div></section>${recallResult?renderRecallResult(recallResult):''}<div class="training-tips"><h3>从记住，到会用</h3><p>默写匹配率只衡量与你选择的原文有多接近；它不是雅思分数。练熟后，去「同类练笔」写一篇自己的文章。</p></div>`}
+function renderRecallResult(r,actions=true){return `<section class="panel" style="margin-top:22px"><div class="panel-body"><div class="score-box"><div class="score-value">${Number(r.score).toFixed(1)}<small>%</small></div><div><h3>默写匹配率</h3><p class="tiny muted">${r.total} 个目标词 · ${r.errors?.length||r.wrong?.length||0} 处差异</p></div></div>${r.operations?`<div class="diff">${r.operations.map(o=>o.type==='correct'?esc(o.actual)+' ':o.type==='missing'?`<ins>${esc(o.expected)}</ins> `:o.type==='extra'?`<del>${esc(o.actual)}</del> `:`<del>${esc(o.actual)}</del><ins>${esc(o.expected)}</ins> `).join('')}</div>`:`<div class="errors-list">${r.wrong?.length?r.wrong.map(w=>`<div class="item"><span class="danger-text">${esc(w.actual||'未填写')}</span> → <strong class="good">${esc(w.expected)}</strong></div>`).join(''):'这一轮全部正确，可以进入下一档或同类练笔。'}</div>`}${actions?`<div class="row" style="margin-top:20px">${button('retry-wrong','再练这一组','small')}${button('start-writing',`进入同类练笔 ${icon('arrow')}`,'primary small')}</div>`:''}</div></section>`}
+function renderWriting(e){const t=currentTask(e),id=writingKey(e),draft=draftFor(id),count=wordCount(draft.text||''),minimum=e.task===1?150:250;return `<div class="row between" style="margin-bottom:19px"><div class="chip-row">${button('original-task','原题独立写',t.origin==='source'?'soft small':'small',busy?'disabled':'')}${button('local-task','生成本地仿题',t.origin==='local'?'soft small':'small',busy?'disabled':'')}${button('ai-generate',`${icon('spark')} AI 出相似题`,t.origin==='ai'?'soft small':'small',busy?'disabled':'')}</div>${button('copy-generation',`${icon('copy')} 复制出题提示词`,'small')}</div>${busy?.type==='generate'?'<div class="notice" style="margin-bottom:18px"><span class="busy-inline"><i class="spinner"></i>AI 正在生成同类题目与完整题目数据…</span></div>':''}<div class="workspace-grid"><div class="stack">${promptPanel(e,t)}<div class="training-tips"><h3>独立写作检查点</h3><p>${e.task===1?'有清楚的总览吗？数据准确吗？比较是否有分组？':'观点是否直接回答问题？每个主体段是否把论点解释清楚，并有具体支持？'}</p><p>${e.task===1?'建议20分钟，至少150词。':'建议40分钟，至少250词。'}计时结束仍可继续输入，草稿自动保存。</p>${!['ready','configured'].includes(aiState)?'<p>AI尚未连接时，可保存文章、完成本地字数检查，并复制题目和作文到 ChatGPT 评价。</p>':''}</div></div><section class="panel"><div class="panel-head"><h3>我的作文</h3><div class="row"><span class="timer" id="writing-timer">${fmtTime(timerSeconds(draft.timer,e))}</span><button class="plain" data-action="timer-toggle" aria-label="${draft.timer?.running?'暂停计时':'开始计时'}">${icon(draft.timer?.running?'pause':'play')}</button><button class="plain" data-action="timer-reset" aria-label="重置计时">${icon('refresh')}</button></div></div><textarea class="writing-area" id="writing-text" spellcheck="false" ${busy?.type==='evaluate'?'readonly':''} placeholder="先独立完成，不看范文。\n你的观点、比较和论证，都从这里开始。">${esc(draft.text||'')}</textarea><div class="writing-footer"><span class="grow"><strong id="writing-count" class="${count>=minimum?'good':''}">${count}</strong> 词 / 至少${minimum}词 <span id="draft-save" class="tiny">· 已保存本机</span></span>${button('save-writing','保存练习','small')}${button('ai-evaluate',`${icon('spark')} 提交 AI 评价`,'primary small',busy?'disabled':'')}</div><div style="padding:0 22px 18px" class="row between"><span class="tiny muted">AI参考评价，按 TA/TR、CC、LR、GRA 四项反馈。</span>${button('copy-evaluation',`${icon('copy')} 复制评价材料`,'small')}</div></section></div>${busy?.type==='evaluate'?`<div class="notice" style="margin-top:18px"><span class="busy-inline"><i class="spinner"></i>正在逐项评价，作文和原图会发送给已连接的AI服务。</span>${button('cancel-ai','取消等待','small')}</div>`:''}${aiMessage?`<div class="notice warning" style="margin-top:18px">${esc(aiMessage)} <a href="#settings">查看连接设置 →</a></div>`:''}`}
+function renderEvaluation(r){const names={TA:'任务完成',TR:'任务回应',CC:'连贯与衔接',LR:'词汇资源',GRA:'语法范围与准确性'};return `<div class="score-box">${r.overallUnavailable?'<div class="small good">题图信息不足，暂不估总分</div>':`<div class="score-value">${esc(r.bandRange?.join('–')||r.estimatedBand)}</div>`}<div><h3>AI 参考分数范围</h3><p class="tiny muted">不是正式雅思成绩；以具体修改建议为主。</p></div></div><p class="small muted">${esc(r.summary||'')}</p><div class="criteria-grid">${(r.criteria||[]).map(c=>`<div class="criterion"><div class="code">${esc(c.code)}</div><div class="band">${c.band==null?'待核验':esc(c.band)}</div><div class="label">${esc(names[c.code]||c.code)}</div></div>`).join('')}</div>${(r.criteria||[]).map(c=>`<div class="feedback-comment"><h3>${esc(names[c.code]||c.code)}</h3><p>${esc(c.comment)}</p>${(c.evidence||[]).map(q=>`<blockquote>${esc(q)}</blockquote>`).join('')}</div>`).join('')}<div class="section-title"><h2>优先改好这三处</h2></div>${(r.priorities||[]).slice(0,3).map(p=>`<div class="correction"><div class="before">${esc(p.original)}</div><div class="after">${esc(p.correction)}</div><p class="reason">${esc(p.reason)}</p></div>`).join('')}${r.strengths?.length?`<div class="training-tips"><h3>值得保留的优点</h3>${r.strengths.map(s=>`<p>✓ ${esc(s)}</p>`).join('')}</div>`:''}${r.revisedParagraph?`<div class="section-title"><h2>一个段落的修改示范</h2></div><p class="saved-essay">${esc(r.revisedParagraph)}</p>`:''}<div class="training-tips"><h3>下一次只重点练这一件事</h3><p>${esc(r.nextExercise||'结合上面的优先修改项，重写一个段落。')}</p></div>${r.limitations?.length?`<p class="source-note">评价限制：${r.limitations.map(esc).join('；')}</p>`:''}`}
+function renderFeedback(e){const a=latestEvaluation?.essayId===e.id?latestEvaluation:state.attempts.find(a=>a.essayId===e.id&&a.evaluation);if(!a?.evaluation)return `<div class="panel"><div class="empty">${icon('spark')}<h3>先写一篇，再看反馈</h3>完成独立写作后，四项评价、原句证据和修改建议会出现在这里。<div class="spacer"></div>${button('start-writing','返回独立写作','primary')} ${button('open-settings','查看 AI 连接','small')}</div></div>`;return `<section class="panel"><div class="panel-head"><h3>${esc(a.taskTitle||a.title||e.titleZh)}</h3><span class="tiny muted">${formatDate(a.createdAt)} · ${a.wordCount||wordCount(a.text)}词</span></div><div class="panel-body">${renderEvaluation(a.evaluation)}<div class="split-footer">${button('export-attempt',`${icon('download')} 导出作文与反馈`,'small',`data-id="${esc(a.id)}"`)}${button('rewrite-attempt',`返回修改 ${icon('pen')}`,'primary small',`data-id="${esc(a.id)}"`)}</div></div><details class="history-details"><summary>查看提交时的题目与作文</summary><div class="inside"><p class="prompt-text">${esc(a.prompt)}</p><div class="spacer"></div><p class="saved-essay">${esc(a.text)}</p></div></details></section>`}
+function renderHistory(){const unfinished=Object.values(state.drafts).filter(d=>d.id.includes('-writing-')&&d.text?.trim()&&!state.attempts.some(a=>a.draftId===d.id&&a.text===d.text));return `<div class="page-heading heading-row"><div><div class="eyebrow">WRITE · REVIEW · REPEAT</div><h1>每一次练习，都算数。</h1><p>默写记录和独立作文分开保存，回看错误，也回看进步。</p></div>${button('export-backup',`${icon('download')} 导出训练备份`,'small')}</div>${unfinished.length?`<div class="notice" style="margin-bottom:18px">还有 ${unfinished.length} 份未提交草稿。<div class="row" style="margin-top:10px">${unfinished.map(d=>button('open-draft',esc(byId(d.essayId)?.titleZh||d.essayId||'继续草稿'),'small',`data-id="${esc(d.id)}"`)).join('')}</div></div>`:''}<div class="activity-list">${state.attempts.length?state.attempts.map(activityRow).join(''):'<div class="empty"><h3>还没有完成的练习</h3>正在写的草稿会保留在对应题目里；点击「保存练习」后，这里就会新增一条记录。</div>'}</div>`}
+function renderWords(){const term=wordSearch.toLowerCase(),words=[...state.words].sort((a,b)=>Date.parse(b.createdAt)-Date.parse(a.createdAt)).filter(w=>[w.word,w.sentence,w.meaning,...(w.synonyms||[]).map(s=>s.word)].join(' ').toLowerCase().includes(term));return `<div class="page-heading"><div class="eyebrow">WORDS BELONG IN CONTEXT</div><h1>记住表达，也记住它的语境。</h1><p>收藏范文中的词句，或导入 Chrome 插件的词句本。先确认在这句话里能否替换。</p></div><div class="filters"><label class="search">${icon('search')}<input id="word-search" class="input" type="search" placeholder="搜索单词、含义或原句" value="${esc(wordSearch)}" aria-label="搜索词句"></label>${button('add-word','＋ 添加词句','small')}${button('import-words',`${icon('upload')} 导入插件词库`,'small')}${button('export-words-txt',`${icon('download')} 导出 TXT`,'small')}${button('export-words-json','JSON','small')}</div><div class="row between" style="margin-bottom:18px"><span class="tiny muted">${words.length} 条收藏 · 按“词语 + 原句”去重</span><a href="downloads/IELTS_Context_Chrome.zip" download class="tiny">下载 Chrome 插件 ↗</a></div><div class="word-grid">${words.length?words.map(w=>`<article class="word-card"><div class="row between"><span class="badge outline">语境词句</span><button class="plain muted" data-action="edit-word" data-id="${esc(w.id)}" aria-label="编辑 ${esc(w.word)}">${icon('pen')}</button></div><h3 class="word">${esc(w.word)}</h3><p class="meaning">${esc(w.meaning||'中文含义待补充')}</p><p class="sentence">${esc(w.sentence||'尚未记录原句')}</p>${w.synonyms?.length?`<div class="synonyms">${w.synonyms.map(s=>`<strong>${esc(s.word)}</strong>${s.note?' · '+esc(s.note):''}${s.example?'<br>'+esc(s.example):''}`).join('<br>')}</div>`:''}${w.rewrite?`<p class="sentence" style="margin-top:14px">${esc(w.rewrite)}</p>`:''}<div class="foot"><span>${safeURL(w.sourceUrl)?`<a href="${esc(safeURL(w.sourceUrl))}" target="_blank" rel="noopener">${esc(w.sourceTitle||'查看来源')} ↗</a>`:esc(w.sourceTitle||'手动收藏')}</span><button class="plain" data-action="delete-word" data-id="${esc(w.id)}" aria-label="删除 ${esc(w.word)}">${icon('trash')}</button></div></article>`).join(''):'<div class="panel wide"><div class="empty"><h3>先收下一个好用的表达</h3>读范文时选中连续词语，点「收藏选中词句」；插件导出的 JSON 也可以直接导入。</div></div>'}</div>`}
+function renderSettings(){const session=sync.getSession(),conflicts=Object.values(state.records).filter(r=>r.conflict);return `<div class="page-heading"><div class="eyebrow">YOUR OWN WRITING DESK</div><h1>让训练顺手一些。</h1><p>延续原来的同步账号。范文与默写可直接使用，AI功能在服务连接后启用。</p></div><div class="setting-grid"><section class="panel"><div class="panel-head"><h3>账号与同步</h3><span class="badge">${session?'已登录':'本机模式'}</span></div><div class="panel-body"><p class="small muted">${session?`当前账号：${esc(session.user?.email||'已登录账号')}`:'使用原 Essay 默写的邮箱和密码，继续同步雅思练习。'}</p><p class="tiny muted">新题库只显示雅思内容。旧 PTE 本机题库已归档；云端旧记录不再载入新版。云同步失败时保留本机草稿，并显示原因。</p><div class="row">${session?button('sync-now',`${icon('refresh')} 立即同步`,'primary',syncing?'disabled':'')+button('logout','退出账号','small'):button('account','登录原账号','primary')}</div><p class="tiny muted" id="settings-sync-status">${esc(syncLabel)}</p></div></section><section class="panel"><div class="panel-head"><h3>AI 出题与评价</h3><span class="badge ${aiState==='ready'?'':'warm'}">${aiState==='ready'?'已连接':aiState==='configured'?'配置就绪':'待连接'}</span></div><div class="panel-body"><p class="small muted">通过你的服务端调用模型，浏览器不保存 API 密钥。出题、四项评价和图表核验共享一个连接。</p><p class="tiny muted">当前接口：ielts-ai<br>需要部署提供的 Supabase 函数并设置服务端密钥。ChatGPT 订阅不会自动为这个网页配置 API。</p><div class="row">${button('check-ai',`${icon('spark')} 检查连接`,'primary',busy?'disabled':'')}<a class="btn small" href="SETUP.html" target="_blank" rel="noopener">查看接入说明</a></div>${aiMessage?`<div class="notice ${aiState==='ready'?'success':'warning'}">${esc(aiMessage)}</div>`:''}<p class="tiny muted">未接通时仍可生成明确标注的本地仿题，并复制题目、作文和评价要求到 ChatGPT。</p></div></section><section class="panel"><div class="panel-head"><h3>训练目标</h3></div><div class="panel-body"><label class="field">考试日期<input type="date" id="exam-date" value="${esc(state.settings.examDate)}"></label><label class="field">雅思总分目标<select id="target-band">${[6,6.5,7,7.5,8,8.5,9].map(v=>`<option value="${v}" ${Number(state.settings.targetBand)===v?'selected':''}>${v}</option>`).join('')}</select></label>${button('save-settings','保存目标','primary')}</div></section><section class="panel"><div class="panel-head"><h3>备份与插件</h3></div><div class="panel-body"><p class="small muted">训练备份包含草稿、已完成作文、反馈、默写记录和词句本；不包含密码或模型密钥。</p><div class="row">${button('export-backup',`${icon('download')} 导出备份`,'small')}${button('import-backup',`${icon('upload')} 导入备份`,'small')}${state.migration?.backupKey?button('export-legacy','导出旧题库归档','small'):''}</div><a class="btn primary" href="downloads/IELTS_Context_Chrome.zip" download>${icon('download')} 下载同义替换 Chrome 插件</a><p class="tiny muted">解压后，在 Chrome 扩展程序页面开启开发者模式，选择「加载已解压的扩展程序」。插件与本页通过词句 JSON 导入导出互通。</p></div></section></div>${conflicts.length?`<section class="panel" style="margin-top:22px"><div class="panel-head"><h3>需要处理的同步差异 · ${conflicts.length}</h3></div><div class="panel-body"><p class="small muted">本机尚未上传的内容与云端同时有更新，两个版本均保留。请选择这一条要使用的版本。</p>${conflicts.map(r=>`<div class="feedback-comment"><p>${esc(r.payload?.data?.title||r.payload?.data?.id||r.id)}</p><p class="tiny">本机 ${formatDate(r.updatedAt)} / 云端 ${formatDate(r.conflict.updatedAt)}</p><div class="row">${button('conflict-review','查看两个版本','small',`data-id="${esc(r.id)}"`)}${button('conflict-local','保留本机','small',`data-id="${esc(r.id)}"`)}${button('conflict-cloud','使用云端','small',`data-id="${esc(r.id)}"`)}</div></div>`).join('')}</div></section>`:''}<div class="spacer"></div><div class="notice">范文源文件有4处已标记的问题：大作文29题文错配；小作文19缺引言；小作文21缺纵轴数值；大作文24约234词。源文保持原样，不把这些问题包装成标准答案。</div><p class="footer-note">评分依据：<a href="https://ielts.org/take-a-test/test-types/ielts-academic-test/ielts-academic-format-writing" target="_blank" rel="noopener">IELTS 官方写作说明 ↗</a> · 程序版本 4.1.0</p>`}
 
-function cleanGroup(value){
-  const group=String(value||'').trim().slice(0,40)||'WE';
-  return /^(we|swt)$/i.test(group)?group.toUpperCase():group;
-}
-function cleanTags(value){
-  const values=Array.isArray(value)?value:String(value||'').split(/[,，;；\n]+/);
-  const seen=new Set();
-  return values.map(t=>String(t).trim().slice(0,40)).filter(t=>{
-    const key=t.toLocaleLowerCase();
-    if(!t||seen.has(key))return false;
-    seen.add(key);return true;
-  }).slice(0,20);
-}
-function validDate(value){
-  return typeof value==='string'&&value&&Number.isFinite(Date.parse(value))?value:null;
-}
-function normalizeEssay(e,fallback={}){
-  const field=key=>Object.prototype.hasOwnProperty.call(e,key)?e[key]:fallback[key];
-  const text=String(e.text||'');
-  let weParts=WE.normalizeParts(field('weParts'),text),weFormat=Rich.normalize(field('weFormat'),text);
-  if(weFormat){
-    const report=Rich.analyze(weFormat);
-    if(report.errors.length)weParts=null;
-    // 旧设备可能只更新整词标记；此时沿用新的标记，编辑时重新生成加粗格式。
-    else if(!weParts||JSON.stringify(report.templateWords)!==JSON.stringify(weParts.templateWords))weFormat=null;
-  }
-  // 旧版只保存更新时间，不能当作录入时间；更早的时间戳 ID 可恢复原录入时间。
-  const oldId=/^e(\d{13})$/.exec(e.id||'');
-  const storedDate=field('createdAt');
-  const createdAt=validDate(storedDate)||(storedDate===undefined&&oldId?new Date(Number(oldId[1])).toISOString():null);
-  return {...e,id:e.id||uid(),title:String(e.title||'未命名文章'),text:String(e.text||''),
-    history:Array.isArray(e.history)?e.history:[],wrong:e.wrong&&typeof e.wrong==='object'?e.wrong:{},
-    cloud:!!e.cloud,dirty:!!e.dirty,updatedAt:validDate(e.updatedAt)||now(),
-    group:cleanGroup(field('group')),tags:cleanTags(field('tags')),recent:field('recent')===true,createdAt,
-    weParts,weFormat,labHistory:Array.isArray(field('labHistory'))?field('labHistory'):[]};
-}
-function emptyEssay(){
-  return normalizeEssay({id:'local-'+uid(),title:'新文章',text:'请点击编辑文章并粘贴原文。',createdAt:now()});
-}
-function normalizeState(value){
-  const essays=(Array.isArray(value.essays)?value.essays:[]).map(e=>normalizeEssay(e));
-  if(!essays.length)essays.push(emptyEssay());
-  return {...value,essays,current:essays.some(e=>e.id===value.current)?value.current:essays[0].id,
-    weTemplates:WE.normalizeTemplates(value.weTemplates,essays),
-    hiddenCloud:Array.isArray(value.hiddenCloud)?value.hiddenCloud:[],
-    pendingDeletes:Array.isArray(value.pendingDeletes)?value.pendingDeletes:[]};
-}
-state=normalizeState(state);
-// Retire only the generated V3.8 question-bank entries, never user-created essays.
-// Keep a local recovery snapshot; cloud rows are hidden, not permanently deleted.
-try{
-  const legacyIds=Array.from({length:37},(_,i)=>'we-bank-v1-'+(i+1));
-  const legacy=new Set(legacyIds),snapshotKey='essay-moxie-retired-bank-v380';
-  if(state.essays.some(e=>legacy.has(e.id))&&!localStorage.getItem(snapshotKey))localStorage.setItem(snapshotKey,JSON.stringify(state));
-  const next=normalizeState({...state,essays:state.essays.filter(e=>!legacy.has(e.id)),hiddenCloud:[...new Set([...state.hiddenCloud,...legacyIds])]});
-  localStorage.setItem(KEY,JSON.stringify(next));state=next;
-}catch{ /* Storage errors must not discard the original state. */ }
+function bindInputs(){for(const [id,key] of [['library-search','q'],['word-search','words']])if($(id))$(id).oninput=e=>{if(key==='q')filter.q=e.target.value;else wordSearch=e.target.value;const pos=e.target.selectionStart;render();$(id).focus();$(id).setSelectionRange(pos,pos)};if($('filter-type'))$('filter-type').onchange=e=>{filter.type=e.target.value;render()};if($('filter-topic'))$('filter-topic').onchange=e=>{filter.topic=e.target.value;render()};if($('recall-scope'))$('recall-scope').onchange=e=>{scope=e.target.value;currentClozeKey='';render()};if($('recall-hint'))$('recall-hint').onchange=e=>{hint=e.target.checked;render()};if($('full-mode'))$('full-mode').onchange=e=>{fullMode=e.target.checked;currentClozeKey='';render()};if($('recall-full'))$('recall-full').oninput=e=>setDraft(recallKey(active()),{text:e.target.value});const blanks=[...document.querySelectorAll('[data-blank]')];blanks.forEach((input,i)=>{input.oninput=e=>{if(e.isComposing)return;const move=/\s/.test(input.value);input.value=input.value.replace(/\s/g,'');const k=recallKey(active()),answers={...draftFor(k).answers,[input.dataset.blank]:input.value};setDraft(k,{answers});if(move)blanks[i+1]?.focus()};input.onkeydown=ev=>{if(ev.isComposing)return;if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();blanks[i+1]?.focus();blanks[i+1]?.select()}else if(ev.key==='Backspace'&&!input.value){ev.preventDefault();blanks[i-1]?.focus();blanks[i-1]?.select()}}});if($('writing-text'))$('writing-text').oninput=e=>{const source=active(),question=currentTask(source);setDraft(writingKey(source),{text:e.target.value,essayId:source.id,taskId:question.id,question});const n=wordCount(e.target.value);$('writing-count').textContent=n;$('writing-count').className=n>=(source.task===1?150:250)?'good':''};if($('model-text'))$('model-text').onmouseup=captureSelection;}
+function captureSelection(){const s=getSelection();if(!s||s.isCollapsed)return;const range=s.getRangeAt(0),node=s.anchorNode?.nodeType===3?s.anchorNode.parentElement:s.anchorNode,paragraph=node?.closest('.model-paragraph');if(!paragraph||!paragraph.contains(range.startContainer)||!paragraph.contains(range.endContainer))return;const word=s.toString().trim();if(!word)return;const p=paragraph.querySelector('p'),paragraphText=p.textContent,pre=range.cloneRange();pre.selectNodeContents(p);try{pre.setEnd(range.startContainer,range.startOffset)}catch{return}const offset=pre.toString().length;let start=0,end=paragraphText.length;for(let i=offset-1;i>=0;i--)if(/[.!?]/.test(paragraphText[i])&&/\s/.test(paragraphText[i+1]||'')){start=i+1;break}for(let i=offset+word.length;i<paragraphText.length;i++)if(/[.!?]/.test(paragraphText[i])&&(!paragraphText[i+1]||/\s/.test(paragraphText[i+1]))){end=i+1;break}selectionSnapshot={word,sentence:paragraphText.slice(start,end).trim(),sourceTitle:active().title,sourceUrl:location.href}}
+function openEssay(id,tab='read'){if(!byId(id))return;selected=id;state.selected=id;workTab=tab;scope='all';currentClozeKey='';selectionSnapshot=null;latestEvaluation=null;persist();view='work';if(location.hash===`#learn/${id}`)render();else location.hash=`#learn/${id}`}
+function route(){const parts=location.hash.slice(1).split('/'),previous=view;if(parts[0]==='learn'&&byId(parts[1])){view='work';if(selected!==parts[1]){selected=parts[1];workTab='read';scope='all';currentClozeKey='';recallResult=null;latestEvaluation=null;selectionSnapshot=null}state.selected=selected;persist()}else{view=['task1','task2','history','words','settings'].includes(parts[0])?parts[0]:'home';if(previous!==view)filter={q:'',type:'',topic:''}}render();window.scrollTo(0,0)}
+function timerSeconds(t,e){if(!t)return(e.task===1?20:40)*60;return t.running?Math.max(0,Math.ceil((t.deadline-Date.now())/1000)):Math.max(0,Number(t.remaining)||0)}
+function tick(){if(view!=='work'||workTab!=='write'||!$('writing-timer'))return;const e=active(),id=writingKey(e),d=draftFor(id),sec=timerSeconds(d.timer,e);$('writing-timer').textContent=fmtTime(sec);$('writing-timer').classList.toggle('expired',sec===0);if(d.timer?.running&&sec===0){setDraft(id,{timer:{remaining:0,running:false,deadline:null}});toast('时间到，草稿已保存。你可以继续写完，或提交评价。');const b=document.querySelector('[data-action="timer-toggle"]');if(b){b.innerHTML=icon('play');b.setAttribute('aria-label','开始计时')}}}
+function scheduleSync(){clearTimeout(saveTimer);if(sync.getSession())saveTimer=setTimeout(()=>syncNow(true),1800)}
+function adoptOwner(id){if(!id)return;const previous=state.ownerAccountId||state.ownerId;if(previous===id)return;if(previous&&previous!==id){localStorage.setItem('jamin-ielts-studio-v1:account:'+previous,JSON.stringify(state));let saved;try{saved=JSON.parse(localStorage.getItem('jamin-ielts-studio-v1:account:'+id)||'null')}catch{}state=saved?.schema===1?saved:{...state,selected:'task1-16',drafts:{},attempts:[],words:[],generated:{},study:{},records:{},migration:null};selected=state.selected;latestEvaluation=null;currentClozeKey=''}state.ownerAccountId=id;delete state.ownerId;persist()}
+async function syncNow(silent=false){if(syncing||!sync.getSession())return;syncing=true;syncLabel='正在同步…';updateIndicators();let owner;try{const verified=await sync.getUser();owner=verified.id;if(sync.getSession()?.user?.id!==owner)return;adoptOwner(owner);const records=await sync.loadRecords();if(sync.getSession()?.user?.id!==owner)return;let changes=0;for(const r of records){const local=state.records[r.id];if(local?.dirty&&Date.parse(r.updatedAt)>Date.parse(local.updatedAt)){local.conflict=r;continue}if(local?.dirty)continue;if(applyRecord(state,r))changes++}for(const r of Object.values(state.records).filter(r=>r.dirty&&!r.conflict)){const sentAt=r.updatedAt;if(sync.getSession()?.user?.id!==owner)break;await sync.saveRecord(r);if(state.records[r.id]?.updatedAt===sentAt)state.records[r.id].dirty=false}persist();const c=Object.values(state.records).filter(r=>r.conflict).length;syncLabel=c?`${c}条差异待处理`:'已同步 '+new Date().toLocaleTimeString('zh-CN',{hour:'2-digit',minute:'2-digit'});if(!silent)toast(c?'两个设备有不同修改，请在设置中处理。':'同步完成');if(changes&&!['INPUT','TEXTAREA'].includes(document.activeElement?.tagName))render()}catch(err){syncLabel='同步失败 · 本机已保留';if(!silent)toast(err.message,true);if($('settings-sync-status'))$('settings-sync-status').textContent=err.message}finally{syncing=false;updateIndicators()}}
+function modal(title,body,footer=''){if($('dialog').open)$('dialog').close();$('dialog-content').innerHTML=`<div class="dialog-head"><h3>${esc(title)}</h3><button class="modal-close" data-action="close-dialog" aria-label="关闭">${icon('close')}</button></div><div class="dialog-body">${body}</div>${footer?`<div class="dialog-foot">${footer}</div>`:''}`;$('dialog').showModal()}
+function loginModal(){if(sync.getSession()){navigate('#settings');return}modal('登录原来的同步账号',`<p class="small muted">继续使用 Essay 默写的账号。新版同步雅思练习，旧 PTE 题库不再显示。</p><label class="field">邮箱<input id="login-email" type="email" autocomplete="username" placeholder="你的邮箱"></label><label class="field">密码<input id="login-password" type="password" autocomplete="current-password" placeholder="原来的账号密码"></label><p id="login-error" class="tiny danger-text" role="alert"></p>`,button('close-dialog','暂用本机模式','small')+button('login','登录并同步','primary'));$('login-password').onkeydown=e=>{if(e.key==='Enter')doLogin()};$('login-email').focus()}
+async function doLogin(){const b=document.querySelector('[data-action="login"]');if(b?.disabled)return;if(b)b.disabled=true;try{const session=await sync.login($('login-email').value,$('login-password').value);adoptOwner(session.user?.id);$('login-password').value='';$('dialog').close();await syncNow();render()}catch(e){if($('login-error'))$('login-error').textContent=e.message}finally{if(b)b.disabled=false}}
+function download(name,content,type='text/plain;charset=utf-8'){const url=URL.createObjectURL(new Blob([content],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
+async function clipboard(text,title='材料已准备好'){try{await navigator.clipboard.writeText(text);toast(title+'，已复制。')}catch{modal(title,`<p class="small muted">浏览器未允许自动复制，请选中下方内容复制。</p><label class="field">完整材料<textarea id="copy-text" class="long" readonly>${esc(text)}</textarea></label>`,button('close-dialog','完成','primary'));$('copy-text').select()}}
+function pickJSON(callback){const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=async()=>{const f=input.files[0];if(!f)return;if(f.size>20*1024*1024){toast('文件超过20MB，请选择较小的JSON备份。',true);return}try{await callback(JSON.parse(await f.text()))}catch(e){toast(e.message||'无法读取 JSON 文件。',true)}};input.click()}
+function wordModal(item={},id=null){modal(id?'编辑词句':'收藏语境词句',`<label class="field">单词或连续词组<input id="word-word" value="${esc(item.word||'')}" maxlength="300"></label><label class="field">原句<textarea id="word-sentence">${esc(item.sentence||'')}</textarea></label><label class="field">在这句话里的中文含义<input id="word-meaning" value="${esc(item.meaning||'')}" placeholder="可先收藏，再补充语境含义"></label><label class="field">同义替换（每行：词语 | 适用说明 | 例句）<textarea id="word-synonyms" placeholder="significant | 适合描述显著的变化 | a significant increase">${esc((item.synonyms||[]).map(s=>[s.word,s.note,s.example].join(' | ')).join('\n'))}</textarea></label><label class="field">整句改写<textarea id="word-rewrite">${esc(item.rewrite||'')}</textarea></label><p class="tiny muted">${esc(item.sourceTitle||'手动收藏')} · 收藏不会自动调用 AI。插件可在配置服务后提供语境分析。</p>`,button('close-dialog','取消','small')+button('save-word','保存词句','primary'));$('dialog').dataset.wordId=id||'';$('dialog').dataset.sourceUrl=item.sourceUrl||'';$('dialog').dataset.sourceTitle=item.sourceTitle||'';$('dialog').dataset.createdAt=item.createdAt||'';}
+function saveWordModal(){const id=$('dialog').dataset.wordId||uid('word'),w=normalizeWord({id,word:$('word-word').value,sentence:$('word-sentence').value,meaning:$('word-meaning').value,synonyms:$('word-synonyms').value.split('\n').filter(Boolean).map(l=>{const [word='',note='',...rest]=l.split('|');return{word:word.trim(),note:note.trim(),example:rest.join('|').trim()}}),rewrite:$('word-rewrite').value,sourceUrl:$('dialog').dataset.sourceUrl,sourceTitle:$('dialog').dataset.sourceTitle,createdAt:$('dialog').dataset.createdAt||new Date().toISOString()});if(state.words.some(x=>x.id!==id&&wordKey(x)===wordKey(w))){toast('相同词语和原句已收藏，可在词句本编辑。');return}state.words=state.words.filter(x=>x.id!==id);state.words.push(w);changed('word',id,w);$('dialog').close();toast('已收藏到词句本');if(view==='words')render()}
+function saveWriting({evaluation=null,silent=false}={}){const e=active(),t=currentTask(e),id=writingKey(e),draft=draftFor(id);if(!draft.text?.trim())throw Error('先写下你的作文，再保存或提交。');const previous=draft.lastAttemptId?state.attempts.find(a=>a.id===draft.lastAttemptId):null,same=previous&&previous.text===draft.text&&previous.prompt===t.prompt;const attempt={...(same?previous:{}),id:same?previous.id:uid('attempt'),essayId:e.id,task:e.task,title:e.titleZh,taskTitle:t.titleZh||t.title,prompt:t.prompt,chart:t.chart||null,imagePaths:t.imagePaths||[],mode:'writing',text:draft.text,wordCount:wordCount(draft.text),origin:t.origin,createdAt:same?previous.createdAt:new Date().toISOString(),draftId:id,question:t,evaluation:evaluation||(same?previous.evaluation:null)};state.attempts=state.attempts.filter(x=>x.id!==attempt.id);state.attempts.unshift(attempt);changed('attempt',attempt.id,attempt);setDraft(id,{lastAttemptId:attempt.id,essayId:e.id,question:t});markStudy(e,'writing');if(evaluation)markStudy(e,'feedback');if(!silent)toast('作文已保存，可以随时在「我的练习」回看。');return attempt}
+function submitRecall(){const e=active(),d=draftFor(recallKey(e));if(!e.modelAvailable||rate===0)return;const r=rate===100&&fullMode?alignDictation(getScopeText(e),d.text||''):scoreCloze(currentCloze,d.answers||{});recallResult=r;const attempt={id:uid('recall'),essayId:e.id,title:e.titleZh,task:e.task,mode:'recall',createdAt:new Date().toISOString(),rate,scope,score:r.score,total:r.total,wrong:r.wrong||r.errors||[],text:d.text||'',answers:d.answers||{},result:r};state.attempts.unshift(attempt);changed('attempt',attempt.id,attempt);markStudy(e,'recall');render();document.querySelectorAll('[data-blank]').forEach(i=>i.classList.add(r.wrong?.some(w=>w.index===Number(i.dataset.blank))?'wrong':'correct'));document.querySelector('.score-box')?.scrollIntoView({behavior:'smooth',block:'center'})}
+function generateLocal(){const e=active();if(state.generated[e.id]&&draftFor(writingKey(e)).text?.trim()){modal('保留当前草稿，生成下一题？','<p class="small muted">当前草稿会随旧题保留在「我的练习」，新题使用新的写作区。</p>',button('close-dialog','先继续这篇','small')+button('confirm-local','保存草稿并生成','primary'));return}doLocal()}
+function doLocal(){const e=active();if(draftFor(writingKey(e)).text?.trim())saveWriting({silent:true});const question=generateOfflineTask(e,{seed:Date.now()}),data={sourceId:e.id,question};state.generated[e.id]=data;changed('generated',e.id,data);aiMessage='';if($('dialog').open)$('dialog').close();workTab='write';render();toast('已生成本地规则仿题，未调用 AI。')}
+async function imageChart(t){if(!t.imagePaths?.length)return null;const url=new URL(t.imagePaths[0],location.href);if(url.origin!==location.origin)throw Error('仅支持当前题库里的原图。');const response=await fetch(url.href);if(!response.ok)throw Error('原图读取失败，不能核验小作文数据。');const blob=await response.blob();if(blob.size>4*1024*1024)throw Error('图表文件过大，请使用原题图表到ChatGPT评价。');const dataUrl=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});return{type:'image',dataUrl}}
+async function evaluationInput(e,t,text){return{task:e.task,prompt:t.prompt,essay:text,questionType:t.questionType||e.questionType,chart:t.chart||(e.task===1?await imageChart(t):null),sourceNotes:t.origin==='source'?e.notes||[]:[]}}
+async function callGenerate(){if(busy)return;if(!sync.getSession()){aiMessage='请先登录原来的同步账号，AI服务也需要完成连接。';loginModal();return}const e=active();if(draftFor(writingKey(e)).text?.trim())saveWriting({silent:true});busy={type:'generate',essayId:e.id};abortController=new AbortController();aiMessage='';render();try{const result=await requestAI('generate',{source:{task:e.task,title:e.title,topic:e.topic,questionType:e.questionType,prompt:e.prompt}},{sync,endpoint:state.settings.endpoint,signal:abortController.signal});const question={...result,id:uid('generated'),origin:'ai'},data={sourceId:e.id,question};state.generated[e.id]=data;changed('generated',e.id,data);aiState='ready';if(view==='work'&&selected===e.id)workTab='write';toast('AI同类题已生成。先独立完成，再提交评价。')}catch(err){aiMessage=err.message;toast(err.message,true)}finally{busy=null;abortController=null;render()}}
+async function callEvaluate(){if(busy)return;const e=active(),t=currentTask(e);let attempt;try{attempt=saveWriting({silent:true})}catch(err){toast(err.message,true);return}if(!sync.getSession()){aiMessage='作文已保存。请登录原来的同步账号，再连接 AI 服务；也可以复制评价材料到 ChatGPT。';loginModal();return}busy={type:'evaluate',essayId:e.id};abortController=new AbortController();aiMessage='';render();try{const input=await evaluationInput(e,t,attempt.text),result=await requestAI('evaluate',input,{sync,endpoint:state.settings.endpoint,signal:abortController.signal});attempt={...attempt,evaluation:result};state.attempts=state.attempts.filter(x=>x.id!==attempt.id);state.attempts.unshift(attempt);changed('attempt',attempt.id,attempt);markStudy(e,'feedback');latestEvaluation=attempt;aiState='ready';if(view==='work'&&selected===e.id)workTab='feedback';toast('评价已保存，先看三条优先修改建议。')}catch(err){aiMessage=err.message;toast(err.message,true)}finally{busy=null;abortController=null;render()}}
+function exportAttempt(a){const r=a.evaluation,text=`雅思 Task ${a.task} 写作练习\n${a.taskTitle||a.title}\n日期：${new Date(a.createdAt).toLocaleString('zh-CN')}\n词数：${a.wordCount||wordCount(a.text||'')}\n\n题目\n${a.prompt||''}\n\n我的作文\n${a.text||''}\n\n${r?'AI 参考评价（非正式成绩）\n参考范围：'+(r.bandRange?.join('–')||'题图信息不足，暂不估总分')+'\n'+r.summary+'\n\n'+r.criteria.map(c=>`${c.code} ${c.band??'待核验'}\n${c.comment}\n原句证据：${(c.evidence||[]).join(' / ')}`).join('\n\n')+'\n\n优先修改\n'+r.priorities.map((p,i)=>`${i+1}. 原句：${p.original}\n建议：${p.correction}\n原因：${p.reason}`).join('\n\n')+'\n\n修改段落\n'+r.revisedParagraph+'\n\n下次练习\n'+r.nextExercise:'尚未获得 AI 评价。'}`;download(`IELTS_Task${a.task}_${a.id}.txt`,'\uFEFF'+text)}
+function attemptModal(a){if(a.mode==='recall'){modal('默写记录',`<p class="small muted">${esc(a.title)} · ${formatDate(a.createdAt)} · ${a.rate}%挖空</p>${renderRecallResult(a.result||{score:a.score,total:a.total,wrong:a.wrong},false)}`,button('close-dialog','关闭','primary'));return}modal(a.taskTitle||a.title,`<p class="tiny muted">${formatDate(a.createdAt)} · ${a.wordCount}词 · ${a.evaluation?'已有AI评价':'尚未评价'}</p><p class="prompt-text">${esc(a.prompt)}</p><div class="field"><span>提交时的作文</span><div class="saved-essay">${esc(a.text)}</div></div>`,button('export-attempt',`${icon('download')} 导出`,'small',`data-id="${esc(a.id)}"`)+button('load-attempt',a.evaluation?'查看反馈':'继续写作','primary',`data-id="${esc(a.id)}"`))}
+function restoreQuestion(e,question){if(question&&question.origin!=='source'){state.generated[e.id]={sourceId:e.id,question};changed('generated',e.id,state.generated[e.id])}else{const old=state.generated[e.id];if(old){delete state.generated[e.id];changed('generated',e.id,old,new Date().toISOString())}}}
+function openAttempt(a,rewrite=false){if($('dialog').open)$('dialog').close();selected=a.essayId;state.selected=selected;latestEvaluation=a;restoreQuestion(active(),a.question);workTab=a.evaluation&&!rewrite?'feedback':'write';if(!a.evaluation||rewrite){const id=a.draftId||writingKey(active());setDraft(id,{text:a.text,lastAttemptId:a.id,essayId:selected,question:a.question})}persist();view='work';if(location.hash===`#learn/${selected}`)render();else location.hash=`#learn/${selected}`}
 
-function save(){localStorage.setItem(KEY,JSON.stringify(state))}
-function saveAuth(){auth?localStorage.setItem(AUTH_KEY,JSON.stringify(auth)):localStorage.removeItem(AUTH_KEY)}
-function current(){return state.essays.find(x=>x.id===state.current)||state.essays[0]}
-function tokens(s){
-  const raw=String(s||'').match(/\s+|[A-Za-z0-9]+(?:[‘’'ʼ＇-][A-Za-z0-9]+)*|[^\sA-Za-z0-9]/g)||[];
-  const result=[];
-  let quoted=false;
-  for(let i=0;i<raw.length;i++){
-    const token=raw[i];
-    if(/^[‘’'ʼ＇]$/.test(token)){
-      // 成对的单引号保留为标点；词尾所有格撇号与前面的单词一起填空。
-      if(quoted&&token!=='‘'){quoted=false;result.push(token);continue}
-      if(/^[A-Za-z0-9]/.test(result[result.length-1]||'')){
-        result[result.length-1]+=token;continue;
-      }
-      if(/^[A-Za-z0-9]/.test(raw[i+1]||''))quoted=true;
-    }
-    result.push(token);
-  }
-  return result;
-}
-function words(s){return tokens(s).filter(t=>!/^\s+$/.test(t))}
-function norm(s){return(s||'').toLowerCase().replace(/[‘’ʼ＇]/g,"'").replace(/[^a-z0-9'-]/g,'')}
-
-function esc(s){return String(s||'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
-function jwtPayload(token){try{return JSON.parse(atob(token.split('.')[1].replace(/-/g,'+').replace(/_/g,'/')))}catch{return{}}}
-function loggedIn(){return !!auth?.access_token}
-function markChanged(e){e.updatedAt=now();if(e.cloud)e.dirty=true;save();if(e.cloud)syncSoon()}
-
-function setSyncStatus(type,text){$('syncDot').className='syncDot '+(type||'');$('syncText').textContent=text}
-function updateAccountUI(){
-  $('accountBtn').textContent=loggedIn()?'账号/同步':'登录同步';
-  $('cloudChoice').classList.toggle('hidden',!loggedIn());
-  $('signedOut').classList.toggle('hidden',loggedIn());$('signedIn').classList.toggle('hidden',!loggedIn());
-  if(loggedIn()){$('accountEmail').textContent=auth.user?.email||jwtPayload(auth.access_token).email||'已登录';setSyncStatus(navigator.onLine?'ok':'','已登录 · '+(navigator.onLine?'云同步可用':'离线'))}
-  else setSyncStatus('','本地模式 · 无需登录');
-}
-function dateInput(value){
-  if(!validDate(value))return '';
-  if(/^\d{4}-\d{2}-\d{2}$/.test(value))return value;
-  const d=new Date(value),pad=n=>String(n).padStart(2,'0');
-  return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
-}
-function studiedToday(e){return e.history.some(h=>dateInput(h.date)===dateInput(now()))}
-function saveView(){localStorage.setItem(VIEW_KEY,JSON.stringify(libraryView))}
-function filterOptions(id,values,selected,allLabel){
-  const unique=[...new Set(values)];
-  if(selected&&!unique.includes(selected))unique.push(selected);
-  unique.sort(titleCollator.compare);
-  $(id).innerHTML=`<option value="">${allLabel}</option>`+unique.map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join('');
-  $(id).value=selected;
-}
-function renderFilters(){
-  filterOptions('filterGroup',['WE','SWT',...state.essays.map(e=>e.group)],libraryView.group,'全部分组');
-  filterOptions('filterTag',state.essays.flatMap(e=>e.tags),libraryView.tag,'全部标签');
-  $('filterRecent').value=libraryView.recent;
-  $('filterPractice').value=libraryView.practice;
-  $('sortEssays').value=libraryView.sort;
-  if($('searchEssays').value!==libraryView.search)$('searchEssays').value=libraryView.search;
-  $('groupOptions').innerHTML=[...new Set(['WE','SWT',...state.essays.map(e=>e.group)])].sort(titleCollator.compare).map(g=>`<option value="${esc(g)}"></option>`).join('');
-}
-function visibleEssays(){
-  const query=libraryView.search.trim().toLocaleLowerCase();
-  return state.essays.filter(e=>{
-    if(query&&!`${e.title} ${e.group} ${e.tags.join(' ')}`.toLocaleLowerCase().includes(query))return false;
-    if(libraryView.group&&e.group!==libraryView.group)return false;
-    if(libraryView.tag&&!e.tags.includes(libraryView.tag))return false;
-    if(libraryView.recent==='recent'&&!e.recent)return false;
-    if(libraryView.recent==='other'&&e.recent)return false;
-    if(libraryView.practice==='todo'&&studiedToday(e))return false;
-    if(libraryView.practice==='done'&&!studiedToday(e))return false;
-    if(libraryView.practice==='never'&&e.history.length)return false;
-    return true;
-  }).sort((a,b)=>{
-    if(libraryView.sort==='name-asc')return titleCollator.compare(a.title,b.title);
-    if(libraryView.sort==='name-desc')return titleCollator.compare(b.title,a.title);
-    // 未记录日期的旧文章放在末尾，同日期或未知日期保留原有顺序。
-    if(!a.createdAt&&!b.createdAt)return 0;
-    if(!a.createdAt)return 1;
-    if(!b.createdAt)return -1;
-    return (Date.parse(a.createdAt)-Date.parse(b.createdAt))*(libraryView.sort==='date-asc'?1:-1);
-  });
-}
-function essayBadges(e){
-  return `<span class="tag groupTag">${esc(e.group)}</span>`+(e.recent?'<span class="tag recentTag">近期题库</span>':'')+e.tags.map(t=>`<span class="tag">${esc(t)}</span>`).join('');
-}
-function chooseEssay(id){
-  state.current=id;save();renderAll();$('library').classList.add('hidden');$('editor').classList.add('hidden');
-}
-function renderList(){
-  renderFilters();
-  const list=visibleEssays(),done=list.filter(studiedToday).length;
-  $('libraryCount').textContent=`筛选 ${list.length} / ${state.essays.length} 篇 · 今日已练 ${done} 篇`;
-  $('essayList').innerHTML=list.length?list.map(e=>`<div class="essayItem ${e.id===state.current?'active':''}" data-id="${esc(e.id)}">
-    <div class="row"><button class="essayTitle grow" data-open="${esc(e.id)}">${esc(e.title)}</button><button class="status ${e.cloud?(e.dirty?'pending':'cloud'):''}" data-cloud="${esc(e.id)}">${e.cloud?(e.dirty?'待同步':'☁ 已同步'):'仅本机'}</button></div>
-    <div class="badges">${essayBadges(e)}</div>
-    <div class="muted">${e.history.length} 次练习 · ${words(e.text).filter(x=>/[A-Za-z0-9]/.test(x)).length} 词 · ${e.createdAt?'录入 '+dateInput(e.createdAt):'录入日期未记录'}</div>
-    <div class="row itemActions"><span class="muted grow">${studiedToday(e)?'✓ 今日已练':e.history.length?'今日未练':'尚未练习'}</span><button class="smallBtn" data-recent="${esc(e.id)}" aria-pressed="${e.recent}">${e.recent?'取消近期标记':'标为近期题库'}</button><button class="smallBtn" data-edit="${esc(e.id)}">编辑</button></div>
-  </div>`).join(''):'<div class="emptyState">没有符合条件的文章。可以更换筛选条件，或添加文章。</div>';
-  $('essayList').querySelectorAll('.essayItem').forEach(el=>el.onclick=ev=>{
-    if(ev.target.closest('button'))return;
-    chooseEssay(el.dataset.id);
-  });
-  $('essayList').querySelectorAll('[data-open]').forEach(el=>el.onclick=()=>chooseEssay(el.dataset.open));
-  $('essayList').querySelectorAll('[data-edit]').forEach(el=>el.onclick=()=>openEditor(el.dataset.edit));
-  $('essayList').querySelectorAll('[data-recent]').forEach(el=>el.onclick=()=>{
-    const e=state.essays.find(e=>e.id===el.dataset.recent);e.recent=!e.recent;markChanged(e);renderList();renderHeader();
-  });
-  $('essayList').querySelectorAll('[data-cloud]').forEach(el=>el.onclick=async()=>{
-    const e=state.essays.find(x=>x.id===el.dataset.cloud);
-    if(!loggedIn()){openAuth();return}
-    if(!e.cloud){e.cloud=true;markChanged(e);renderList();await syncAll()}
-    else if(confirm('取消这篇文章的云同步并保留本地副本？云端版本将从其他设备删除。'))await detachEssay(e);
-  });
-}
-function renderHeader(){
-  const e=current(),h=e.history||[];
-  $('currentTitle').textContent=e.title;
-  $('currentMeta').innerHTML=essayBadges(e);
-  $('progressText').textContent=(e.cloud?'☁ 云同步 · ':'仅本机 · ')+(h.length?`最近：${WE.historyLabel(h[0])} ${h[0].pct}% 空白 · ${h[0].score.toFixed(1)} 分`:'还没有练习记录');
-}
-
-let blankRevealFrame=0;
-function revealActiveBlank(){
-  const el=document.activeElement;
-  if(!el?.matches('.blank')||!el.isConnected)return;
-  const rect=el.getBoundingClientRect();
-  if(!rect.width||!rect.height)return;
-  // 使用实际可见视口，并扣除底部操作栏；桌面浏览器原生 focus 不会避开固定栏。
-  const viewport=window.visualViewport,viewportTop=viewport?.offsetTop||0;
-  const top=viewportTop+20;
-  let bottom=viewportTop+(viewport?.height||window.innerHeight)-20;
-  const toolbar=document.querySelector('.bottom')?.getBoundingClientRect();
-  if(toolbar?.height>0&&toolbar.top<bottom&&toolbar.bottom>top)bottom=Math.min(bottom,toolbar.top-20);
-  if(bottom-top<rect.height+20)return;
-  // 已完整可见时不滚动；超出可用区域时将当前格移至中部。
-  if(rect.top<top||rect.bottom>bottom){
-    window.scrollBy({top:rect.top+rect.height/2-(top+bottom)/2,left:0,behavior:'auto'});
-  }
-}
-function scheduleBlankReveal(){
-  cancelAnimationFrame(blankRevealFrame);
-  blankRevealFrame=requestAnimationFrame(revealActiveBlank);
-}
-function focusBlank(el,atEnd=false){
-  if(!el)return;
-  el.focus({preventScroll:true});
-  if(atEnd)el.setSelectionRange(el.value.length,el.value.length);
-  revealActiveBlank();scheduleBlankReveal();
-}
-window.addEventListener('resize',scheduleBlankReveal);
-window.visualViewport?.addEventListener('resize',scheduleBlankReveal);
-
-function renderPractice(){
-  answers=[];$('resultCard').classList.add('hidden');let e=current(),mode=$('mode').value;
-  practiceSignature=WE.signature();
-  if(pct===100&&WE.scope()==='all'&&mode==='full'){$('practice').innerHTML='<textarea id="full" class="full" placeholder="从头默写整篇文章…" spellcheck="false"></textarea>';WE.describe(WE.pool().length);return}
-  const hidden=WE.pick(e);WE.describe(hidden.size);
-  let html='',hint=$('hint').value;
-  WE.practiceTokens(e).forEach(({text:t,index:wordIndex})=>{
-    if(/^\s+$/.test(t)){html+=t.includes('\n')?t.replace(/\n/g,'<br>'):' ';return}
-    if(!/[A-Za-z0-9]/.test(t)){html+=esc(t);return}
-    if(hidden.has(wordIndex)){
-      const i=answers.length;answers.push(t);
-      const ph=hint==='first'?t[0]+'…':'',w=Math.max(56,Math.min(155,t.length*9+22));
-      html+=`<input class="blank" data-i="${i}" data-word="${wordIndex}" aria-label="第 ${i+1} 个填空" style="width:${w}px" placeholder="${esc(ph)}" autocomplete="off" autocapitalize="off" spellcheck="false">`;
-    }else html+=esc(t);
-  });
-
-  $('practice').innerHTML=html||(WE.hiding()?'<div class="emptyState">模板已隐藏，本篇没有内容词。</div>':'');let ins=[...document.querySelectorAll('.blank')];
-  const focusNext=i=>focusBlank(ins[i+1]);
-  ins.forEach((el,i)=>{
-    el.addEventListener('focus',scheduleBlankReveal);
-    const backToPrevious=ev=>{
-      if(ev.isComposing||ev.keyCode===229||el.value!=='')return;
-      ev.preventDefault();
-      const previous=ins[i-1];
-      if(previous)focusBlank(previous,true);
-    };
-    el.addEventListener('keydown',ev=>{
-      if(ev.isComposing||ev.keyCode===229)return;
-      if(ev.key==='Backspace'){
-        backToPrevious(ev);
-        return;
-      }
-      if(ev.key==='Enter'||ev.key===' '||ev.key==='Spacebar'){
-        ev.preventDefault();
-        focusNext(i);
-      }
-    });
-    // 软键盘可能不发送 keydown；只在删除前已为空时退格，删掉最后一个字时仍留在当前格。
-    el.addEventListener('beforeinput',ev=>{
-      if(ev.inputType==='deleteContentBackward')backToPrevious(ev);
-    });
-    // 部分 iPhone/iPad 软键盘不会稳定触发空格的 keydown，用 input 事件兜底。
-    el.addEventListener('input',ev=>{
-      if(ev.isComposing)return;
-      if(/\s/.test(el.value)){
-        el.value=el.value.replace(/\s+/g,'');
-        focusNext(i);
-      }
-    });
-  });
-}
-function alignScore(expected,typed){let a=expected.map(norm).filter(Boolean),b=typed.map(norm).filter(Boolean),n=a.length,m=b.length,dp=Array.from({length:n+1},()=>Array(m+1).fill(0));for(let i=0;i<=n;i++)dp[i][0]=i;for(let j=0;j<=m;j++)dp[0][j]=j;for(let i=1;i<=n;i++)for(let j=1;j<=m;j++)dp[i][j]=Math.min(dp[i-1][j]+1,dp[i][j-1]+1,dp[i-1][j-1]+(a[i-1]===b[j-1]?0:1));return{score:Math.max(0,(1-dp[n][m]/Math.max(1,n))*100),distance:dp[n][m],total:n}}
-function submit(){
-  if(pct===0||!WE.pool().length)return;
-  let e=current(),score=0,total=0,wrong=[];
-  if(pct===100&&WE.scope()==='all'&&$('mode').value==='full'){let ex=words(e.text).filter(x=>/[A-Za-z0-9]/.test(x)),ty=words($('full').value).filter(x=>/[A-Za-z0-9]/.test(x)),r=alignScore(ex,ty);score=r.score;total=r.total;for(let i=0;i<Math.min(ex.length,ty.length);i++)if(norm(ex[i])!==norm(ty[i])&&wrong.length<15){wrong.push(`${ty[i]||'∅'} → ${ex[i]}`);e.wrong[norm(ex[i])]=(e.wrong[norm(ex[i])]||0)+1}}
-  else{let ins=[...document.querySelectorAll('.blank')],correct=0;total=answers.length;ins.forEach((el,i)=>{if(norm(el.value)===norm(answers[i])){correct++;el.style.borderBottomColor='#12b76a'}else{el.style.borderBottomColor='#f04438';e.wrong[norm(answers[i])]=(e.wrong[norm(answers[i])]||0)+1;if(wrong.length<15)wrong.push(`${el.value||'∅'} → ${answers[i]}`)}});score=total?correct/total*100:100}
-  e.history=e.history||[];e.history.unshift({id:uid(),date:now(),scope:WE.scope(),hideTemplate:WE.hiding(),pct,score,blankCount:total,eligibleCount:WE.pool().length});e.history=e.history.slice(0,50);markChanged(e);$('score').innerHTML=`得分 <span class="${score>=90?'good':'bad'}">${score.toFixed(1)}%</span>`;$('detail').textContent=wrong.length?'错词示例：'+wrong.join(' ｜ '):'全部正确 🎉';$('resultCard').classList.remove('hidden');renderHeader();renderHistory();renderList();$('resultCard').scrollIntoView({behavior:'smooth'})
-}
-function renderHistory(){let h=current().history||[];$('history').innerHTML=h.length?h.slice(0,8).map(x=>`<div class="history">${new Date(x.date).toLocaleString()} · ${WE.historyLabel(x)} ${x.pct}% 空白 · <b>${x.score.toFixed(1)}</b></div>`).join(''):'<div class="muted" style="margin-top:8px">完成一次练习后会记录在这里。</div>'}
-function updateControls(){
-  WE.updateScope();
-  const full=pct===100&&WE.scope()==='all',reading=pct===0,empty=!WE.pool().length;
-  $('mode').disabled=!full;$('mode').title=full?'选择 100% 默写方式':'仅在全文范围、空白率 100% 时可选择';
-  if(!full)$('mode').value='grid';
-  $('hint').disabled=reading||empty||(full&&$('mode').value==='full');$('submit').disabled=reading||empty;$('regen').disabled=reading||empty;
-}
-function applyHint(){let first=$('hint').value==='first';document.querySelectorAll('.blank').forEach(el=>{let a=answers[Number(el.dataset.i)]||'';el.placeholder=first&&a?a[0]+'…':''})}
-function renderAll(refreshPractice=true){renderList();renderHeader();updateAccountUI();updateControls();if(refreshPractice||practiceSignature!==WE.signature())renderPractice();renderHistory()}
-
-async function authRequest(path,body){let r=await fetch(SUPABASE_URL+path,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)}),data=await r.json().catch(()=>({}));if(!r.ok)throw new Error(data.msg||data.message||data.error_description||'请求失败');return data}
-async function ensureToken(){if(!auth)return false;let p=jwtPayload(auth.access_token);if((p.exp||0)*1000>Date.now()+60000)return true;try{let d=await authRequest('/auth/v1/token?grant_type=refresh_token',{refresh_token:auth.refresh_token});auth={...d,user:d.user||auth.user};saveAuth();return true}catch{auth=null;saveAuth();updateAccountUI();return false}}
-async function rest(path,options={}){if(!await ensureToken())throw new Error('请重新登录');let r=await fetch(SUPABASE_URL+'/rest/v1/'+path,{...options,headers:{apikey:SUPABASE_KEY,Authorization:'Bearer '+auth.access_token,'Content-Type':'application/json',...(options.headers||{})}});if(!r.ok){let d=await r.json().catch(()=>({}));throw new Error(d.message||d.hint||'云端请求失败')}return r}
-function cloudPayload(e){return{title:e.title,text:e.text,history:e.history||[],wrong:e.wrong||{},group:e.group,tags:e.tags,recent:e.recent,createdAt:e.createdAt,weParts:e.weParts,weFormat:e.weFormat,labHistory:e.labHistory||[]}}
-async function uploadEssay(e){
-  const user=jwtPayload(auth.access_token).sub;if(!user)throw new Error('登录信息无效');
-  const sentAt=e.updatedAt;
-  const row={user_id:user,client_id:e.id,payload:cloudPayload(e),updated_at:sentAt||now(),deleted_at:null};
-  await rest('essay_records?on_conflict=user_id,client_id',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify([row])});
-  if(e.updatedAt===sentAt)e.dirty=false;
-  save();
-}
-
-async function pushDelete(id){await rest('essay_records?client_id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{Prefer:'return=minimal'},body:JSON.stringify({deleted_at:now(),updated_at:now()})})}
-function mergeRemote(rows){
-  rows.forEach(r=>{
-    const local=state.essays.find(e=>e.id===r.client_id),remoteTime=Date.parse(r.updated_at||0),localTime=Date.parse(local?.updatedAt||0);
-    if(r.deleted_at){if(local?.cloud&&remoteTime>=localTime)state.essays=state.essays.filter(e=>e.id!==r.client_id);return}
-    if(state.hiddenCloud.includes(r.client_id)||!r.payload)return;
-    // 旧设备尚未升级时，缺少的新字段沿用本机的分组、标签等信息。
-    const incoming=normalizeEssay({...r.payload,id:r.client_id,cloud:true,dirty:false,updatedAt:r.updated_at},local);
-    if(!local)state.essays.push(incoming);
-    else if(local.cloud&&!local.dirty&&remoteTime>localTime)Object.assign(local,incoming);
-  });
-  if(!state.essays.length)state.essays.push(emptyEssay());
-  if(!state.essays.some(e=>e.id===state.current))state.current=state.essays[0].id;
-  state.weTemplates=WE.normalizeTemplates(state.weTemplates,state.essays);
-}
-
-async function syncAll(silent=false){
-  if(!loggedIn()||syncing)return;if(!navigator.onLine){setSyncStatus('','离线 · 更改将在联网后同步');return}syncing=true;const before={id:current().id,text:current().text};setSyncStatus('busy','正在同步…');
-  try{if(!await ensureToken())throw new Error('登录已过期');for(let id of [...state.pendingDeletes]){await pushDelete(id);state.pendingDeletes=state.pendingDeletes.filter(x=>x!==id);save()}for(let e of state.essays.filter(x=>x.cloud&&x.dirty))await uploadEssay(e);let r=await rest('essay_records?select=client_id,payload,updated_at,deleted_at&order=updated_at.asc'),rows=await r.json();mergeRemote(rows);save();renderAll(before.id!==current().id||before.text!==current().text);setSyncStatus('ok','已同步 · '+new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}));if(!silent)alert('同步完成')}
-  catch(err){setSyncStatus('','同步失败 · 本地数据已保留');if(!silent)alert(err.message)}finally{syncing=false}
-}
-let syncTimer;function syncSoon(){clearTimeout(syncTimer);syncTimer=setTimeout(()=>syncAll(true),800)}
-function openAuth(){updateAccountUI();$('authDialog').showModal()}
-async function login(){let email=$('authEmail').value.trim(),password=$('authPassword').value;if(!email||password.length<6)return alert('请输入邮箱和至少6位密码');try{let d=await authRequest('/auth/v1/token?grant_type=password',{email,password});auth=d;saveAuth();updateAccountUI();await syncAll(true);$('authDialog').close();renderAll()}catch(e){alert(e.message)}}
-async function signup(){let email=$('authEmail').value.trim(),password=$('authPassword').value;if(!email||password.length<6)return alert('请输入邮箱和至少6位密码');try{let d=await authRequest('/auth/v1/signup',{email,password});if(d.access_token){auth=d;saveAuth();updateAccountUI();await syncAll(true);$('authDialog').close()}else alert('注册成功，请先到邮箱完成验证，然后回来登录。')}catch(e){alert(e.message)}}
-function logout(){auth=null;saveAuth();updateAccountUI();$('authDialog').close();renderList()}
-async function detachEssay(e){let old=e.id;if(e.cloud){state.pendingDeletes.push(old);state.hiddenCloud.push(old)}e.id='local-'+uid();e.cloud=false;e.dirty=false;e.updatedAt=now();state.current=e.id;save();renderAll();await syncAll(true)}
-function askDelete(id){deleteTarget=id;let e=state.essays.find(x=>x.id===id);if(!e)return;if(!e.cloud){if(confirm(`确定删除《${e.title}》吗？成绩和错词也会一起删除。`))removeLocal(id);return}$('deleteTitle').textContent=`《${e.title}》已开启云同步，请选择删除范围。`;$('deleteDialog').showModal()}
-function removeLocal(id){
-  state.essays=state.essays.filter(e=>e.id!==id);
-  if(!state.essays.length)state.essays.push(emptyEssay());
-  if(state.current===id)state.current=state.essays[0].id;
-  save();$('editor').classList.add('hidden');renderAll();
-}
-
-function openEditor(id=null){
-  const e=id?state.essays.find(e=>e.id===id):null;
-  editing=e?.id||null;
-  $('editTitle').value=e?.title||'';$('editText').value=e?.text||'';
-  $('editGroup').value=e?.group||libraryView.group||'WE';
-  $('editTags').value=e?e.tags.join('，'):libraryView.tag;
-  $('editRecent').checked=e?e.recent:libraryView.recent==='recent';
-  $('editCreatedAt').value=e?dateInput(e.createdAt):dateInput(now());
-  $('editCloud').checked=!!e?.cloud;
-  $('deleteEssay').classList.toggle('hidden',!e);
-  WE.openEditor(e);
-  $('editor').classList.remove('hidden');
-  $('editor').scrollIntoView({behavior:'smooth',block:'start'});
-}
-function openCurrentEditor(){openEditor(current().id)}
-async function saveEditor(){
-  const weFormat=Rich.prepareSave();if(!weFormat)return;
-  const title=$('editTitle').value.trim(),text=weFormat.source;
-  if(!title||!text)return alert('请填写标题和文章原文');
-  const e=editing?state.essays.find(e=>e.id===editing):null;
-  if(editing&&!e)return alert('这篇文章已被删除，请重新打开文章库。');
-  const date=$('editCreatedAt').value;
-  const createdAt=e&&date===dateInput(e.createdAt)?e.createdAt:date||null;
-  const metadata={title,text,group:cleanGroup($('editGroup').value),tags:cleanTags($('editTags').value),recent:$('editRecent').checked,weParts:WE.editorParts(text),weFormat,
-    createdAt:!e&&date===dateInput(now())?now():createdAt};
-  const wantCloud=loggedIn()?$('editCloud').checked:!!e?.cloud;
-  const before={id:current().id,text:current().text};
-  if(e){
-    Object.assign(e,metadata);
-    if(e.cloud&&!wantCloud)await detachEssay(e);
-    else{e.cloud=wantCloud;markChanged(e)}
-  }else{
-    const item=normalizeEssay({...metadata,id:'e-'+uid(),cloud:wantCloud,dirty:wantCloud,updatedAt:now()});
-    state.essays.unshift(item);state.current=item.id;save();if(wantCloud)syncSoon();
-  }
-  $('editor').classList.add('hidden');
-  renderAll(before.id!==current().id||before.text!==current().text);
-}
-function updateView(){
-  libraryView={search:$('searchEssays').value,group:$('filterGroup').value,tag:$('filterTag').value,
-    recent:$('filterRecent').value,practice:$('filterPractice').value,sort:$('sortEssays').value};
-  saveView();renderList();
-}
-['filterGroup','filterTag','filterRecent','filterPractice','sortEssays'].forEach(id=>$(id).onchange=updateView);
-$('searchEssays').oninput=updateView;
-$('resetFilters').onclick=()=>{libraryView={...DEFAULT_VIEW};saveView();renderList()};
-
-document.querySelectorAll('[data-p]').forEach(b=>b.onclick=()=>{WE.setRate(+b.dataset.p);updateControls();renderPractice()});
-$('hint').onchange=applyHint;$('mode').onchange=()=>{updateControls();renderPractice()};$('regen').onclick=renderPractice;$('submit').onclick=submit;
-$('libraryBtn').onclick=()=>{renderList();$('library').classList.toggle('hidden')};$('accountBtn').onclick=openAuth;$('loginBtn').onclick=login;$('signupBtn').onclick=signup;$('logoutBtn').onclick=logout;$('syncNowBtn').onclick=()=>syncAll();
-$('uploadAllBtn').onclick=async()=>{if(confirm('将当前所有仅本机文章上传到云端？')){state.essays.forEach(e=>{e.cloud=true;e.dirty=true;e.updatedAt=now()});save();renderList();await syncAll()}};
-document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
-$('wrongBtn').onclick=()=>{wrongPriority=!wrongPriority;$('wrongBtn').classList.toggle('primary',wrongPriority);renderPractice()};
-$('addBtn').onclick=()=>openEditor();
-$('cancelEdit').onclick=()=>$('editor').classList.add('hidden');
-$('saveEssay').onclick=saveEditor;
-
-$('currentTitle').onclick=openCurrentEditor;$('editCurrent').onclick=openCurrentEditor;$('deleteCurrent').onclick=()=>askDelete(current().id);$('deleteEssay').onclick=()=>askDelete(editing);
-$('deleteLocalOnly').onclick=()=>{state.hiddenCloud.push(deleteTarget);$('deleteDialog').close();removeLocal(deleteTarget)};
-$('deleteEverywhere').onclick=()=>{state.pendingDeletes.push(deleteTarget);$('deleteDialog').close();removeLocal(deleteTarget);syncSoon()};
-$('detachCloud').onclick=async()=>{let e=state.essays.find(x=>x.id===deleteTarget);$('deleteDialog').close();if(e)await detachEssay(e)};
-$('clearHistory').onclick=()=>{let e=current();if(!(e.history||[]).length)return alert('当前文章还没有成绩记录。');if(confirm(`确定清空《${e.title}》的全部成绩记录吗？`)){e.history=[];e.wrong={};markChanged(e);renderHeader();renderHistory();renderList()}};
-$('exportBtn').onclick=()=>{let blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='essay-moxie-backup.json';a.click();URL.revokeObjectURL(a.href)};
-$('importFile').onchange=async ev=>{
-  const file=ev.target.files[0];if(!file)return;
-  try{
-    const obj=JSON.parse(await file.text());
-    if(!Array.isArray(obj.essays)||!obj.essays.length||obj.essays.some(e=>!e||typeof e.text!=='string'))throw new Error('invalid');
-    if(!confirm('导入备份将替换本机文章库，是否继续？'))return;
-    state=normalizeState(obj);state.essays.forEach(e=>{e.dirty=!!e.cloud});
-    libraryView={...DEFAULT_VIEW};saveView();save();renderAll();
-    if(loggedIn())syncSoon();
-    alert('导入成功');
-  }catch{alert('备份文件无效')}
-  finally{ev.target.value=''}
-};
-
-window.addEventListener('online',()=>syncAll(true));document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')syncAll(true)});
-WE.init();renderAll();save();if(loggedIn())syncAll(true);
-if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js'));
+document.addEventListener('click',async event=>{const b=event.target.closest('[data-action]');if(!b||b.disabled)return;const action=b.dataset.action,id=b.dataset.id;try{switch(action){
+case'open-essay':openEssay(id);break;
+case'next-essay':{const same=essays.filter(e=>e.task===active().task),idx=same.findIndex(e=>e.id===selected);openEssay(same[(idx+1)%same.length].id);break}
+case'work-tab':if(workTab==='read')markStudy(active(),'read');workTab=id;render();break;
+case'start-recall':if($('dialog').open)$('dialog').close();markStudy(active(),'read');workTab='recall';render();break;
+case'start-writing':if($('dialog').open)$('dialog').close();workTab='write';render();break;
+case'rate':rate=Number(id);currentClozeKey='';render();break;
+case'new-blanks':seed++;currentClozeKey='';render();break;
+case'retry-wrong':recallResult=null;setDraft(recallKey(active()),{answers:{},text:''});render();break;
+case'submit-recall':submitRecall();break;
+case'peek-model':modal('原文对照',`<p class="saved-essay">${esc(getScopeText(active()))}</p>`,button('close-dialog','继续默写','primary'));break;
+case'original-task':if(draftFor(writingKey(active())).text?.trim())saveWriting({silent:true});restoreQuestion(active(),null);render();break;
+case'local-task':generateLocal();break;case'confirm-local':doLocal();break;case'ai-generate':await callGenerate();break;case'ai-evaluate':await callEvaluate();break;case'cancel-ai':abortController?.abort();break;
+case'copy-generation':await clipboard(buildGenerationPrompt(active()),'出题提示词');break;
+case'copy-evaluation':{const e=active(),t=currentTask(e),d=draftFor(writingKey(e));if(!d.text?.trim())throw Error('先写下作文，再复制评价材料。');const input={task:e.task,prompt:t.prompt,essay:d.text,questionType:t.questionType,chart:t.chart||(e.task===1?{type:'image'}:null),sourceNotes:t.origin==='source'?e.notes||[]:[]};await clipboard(buildEvaluationPrompt(input)+(e.task===1&&!t.chart?'\n\n重要：请将网页显示的原图同时上传给ChatGPT，不能只凭文字猜测数据。':''),'评价材料');break}
+case'save-writing':saveWriting();break;
+case'timer-toggle':{const e=active(),key=writingKey(e),d=draftFor(key),remaining=timerSeconds(d.timer,e);setDraft(key,{timer:d.timer?.running?{remaining,running:false,deadline:null}:{remaining:remaining||((e.task===1?20:40)*60),running:true,deadline:Date.now()+(remaining||((e.task===1?20:40)*60))*1000}});render();break}
+case'timer-reset':setDraft(writingKey(active()),{timer:null});render();break;
+case'save-selection':captureSelection();if(!selectionSnapshot?.word)throw Error('先在范文段落里选中连续的词语或一句话。');wordModal(selectionSnapshot);break;
+case'add-word':wordModal();break;case'edit-word':wordModal(state.words.find(w=>w.id===id),id);break;case'save-word':saveWordModal();break;
+case'delete-word':{const w=state.words.find(w=>w.id===id);if(!w)break;modal('删除这条收藏？',`<p class="small muted">${esc(w.word)}<br>${esc(w.sentence)}</p>`,button('close-dialog','保留','small')+button('confirm-delete-word','删除','danger',`data-id="${esc(id)}"`));break}
+case'confirm-delete-word':{const w=state.words.find(w=>w.id===id);state.words=state.words.filter(w=>w.id!==id);if(w)changed('word',id,w,new Date().toISOString());$('dialog').close();render();break}
+case'export-words-txt':download('IELTS_词句本.txt',exportWordsTxt(state.words));break;
+case'export-words-json':download('IELTS_Wordbook.json',JSON.stringify({schema:'ielts-wordbook-v1',items:state.words},null,2),'application/json');break;
+case'import-words':pickJSON(obj=>{if(obj?.schema!=='ielts-wordbook-v1'||!Array.isArray(obj.items))throw Error('请选择插件导出的 ielts-wordbook-v1 JSON。');if(obj.items.length>10000)throw Error('一次最多导入10000条词句。');const incoming=obj.items.map(normalizeWord),known=new Set(state.words.map(wordKey));let count=0;for(const w of incoming)if(!known.has(wordKey(w))){w.id=uid('word');known.add(wordKey(w));state.words.push(w);changed('word',w.id,w);count++}render();toast(`导入${count}条，跳过${incoming.length-count}条重复词句。`)});break;
+case'account':loginModal();break;case'login':await doLogin();break;
+case'logout':clearTimeout(saveTimer);await sync.logout();aiState='unknown';aiMessage='';render();toast('已退出账号；本机草稿保留。');break;
+case'sync-now':await syncNow();render();break;
+case'check-ai':b.disabled=true;try{const h=await requestAI('health',{}, {sync,endpoint:state.settings.endpoint});aiState=h.configured?'configured':'unknown';aiMessage=h.configured?'服务端配置已就绪；此检查未调用模型，实际出题或评价仍需验证。当前模型：'+(h.model||'服务端配置'):'AI服务已部署，但尚未设置服务端模型密钥。'}catch(e){aiState='unknown';aiMessage=e.message}render();break;
+case'open-settings':navigate('#settings');break;
+case'save-settings':{const examDate=$('exam-date').value;if(!/^\d{4}-\d{2}-\d{2}$/.test(examDate))throw Error('请选择有效日期。');state.settings={...state.settings,examDate,targetBand:Number($('target-band').value)};changed('settings','main',state.settings);render();toast('训练目标已保存');break}
+case'export-backup':download('IELTS_Training_Backup.json',JSON.stringify(backupData(state),null,2),'application/json');break;
+case'export-legacy':download('Essay_Moxie_Pre_IELTS_Backup.json',localStorage.getItem(state.migration.backupKey)||'{}','application/json');break;
+case'import-backup':pickJSON(obj=>{const incoming=validateBackup(obj);modal('导入备份',`<p class="small muted">备份包含${incoming.attempts.length}条练习、${incoming.words.length}条词句。导入前会先下载当前备份，再替换本机训练数据；云端差异会在下次同步时保留供你选择。</p>`,button('close-dialog','取消','small')+button('confirm-import','先备份，再导入','primary'));pendingImport=incoming});break;
+case'confirm-import':{if(!pendingImport)break;download('IELTS_Before_Import.json',JSON.stringify(backupData(state),null,2),'application/json');const owner=state.ownerAccountId;state=pendingImport;state.ownerAccountId=owner;pendingImport=null;for(const r of Object.values(state.records))r.dirty=true;persist();$('dialog').close();render();scheduleSync();toast('已导入本机；需要时可用导入前备份恢复。');break}
+case'reset-filter':filter={q:'',type:'',topic:''};render();break;
+case'open-attempt':{const a=state.attempts.find(a=>a.id===id);if(a)attemptModal(a);break}
+case'load-attempt':{const a=state.attempts.find(a=>a.id===id);if(a)openAttempt(a);break}
+case'open-draft':{const d=state.drafts[id];if(!d||!byId(d.essayId))break;selected=d.essayId;state.selected=selected;restoreQuestion(active(),d.question);workTab='write';view='work';persist();if(location.hash===`#learn/${selected}`)render();else location.hash=`#learn/${selected}`;break}
+case'export-attempt':{const a=state.attempts.find(a=>a.id===id);if(a)exportAttempt(a);break}
+case'rewrite-attempt':{const a=state.attempts.find(a=>a.id===id);if(a)openAttempt(a,true);break}
+case'conflict-review':{const r=state.records[id];if(r?.conflict)modal('查看两个版本',`<label class="field">本机版本<textarea readonly>${esc(JSON.stringify(r.payload.data,null,2))}</textarea></label><label class="field">云端版本<textarea readonly>${esc(JSON.stringify(r.conflict.payload?.data,null,2))}</textarea></label>`,button('close-dialog','返回选择','primary'));break}
+case'conflict-local':{const r=state.records[id];if(r){delete r.conflict;r.updatedAt=new Date().toISOString();r.dirty=true;persist();scheduleSync();render()}break}
+case'conflict-cloud':{const r=state.records[id];if(r?.conflict){const cloud=r.conflict;download('IELTS_Local_Conflict_Backup.json',JSON.stringify(r.payload,null,2),'application/json');delete state.records[id];applyRecord(state,cloud);persist();render();toast('已使用云端版本，并下载了本机这条记录的备份。')}break}
+case'close-dialog':$('dialog').close();break;
+}}catch(err){toast(err.message||'操作没有完成，请重试。',true)}});
+window.addEventListener('hashchange',route);window.addEventListener('online',()=>syncNow(true));window.addEventListener('pagehide',persist);setInterval(tick,1000);
+try{const response=await fetch('./corpus.json',{cache:'no-cache'});if(!response.ok)throw Error('范文题库加载失败，请刷新。');corpus=await response.json();essays=corpus.essays;if(!Array.isArray(essays)||essays.length!==58)throw Error('题库不完整，请重新加载网页。');route();if(sync.getSession())syncNow(true);if('serviceWorker'in navigator)navigator.serviceWorker.register('./sw.js').catch(()=>{});}catch(err){$('app').innerHTML=`<div class="boot"><span class="brand-mark">J</span><h2>题库暂时没有加载成功</h2><p class="small muted">${esc(err.message)}</p><button class="btn primary" id="reload-app">重新加载</button></div>`;$('reload-app').onclick=()=>location.reload()}

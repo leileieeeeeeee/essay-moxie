@@ -1,0 +1,7 @@
+corpus.json
+assets/
+downloads/
+CORPUS_AUDIT.md
+.env
+.env.*
+!.env.example
