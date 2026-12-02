@@ -1,20 +1,26 @@
 <!doctype html>
+<!-- ielts-offline-app:v1 -->
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="theme-color" content="#254d43">
-  <meta name="description" content="Jamin 的雅思写作训练：Simon 范文、渐进默写、同类题写作与复盘。">
+  <meta name="description" content="雅思大小作文专项练习。导入题库后可离线读范文、填空、默写、写作并保存；AI 仅在主动使用时连接。">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="雅思写作">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="styles.css?v=410">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css?v=420">
   <title>Jamin · 雅思写作训练</title>
 </head>
 <body>
   <a class="skip-link" href="#main">跳到训练内容</a>
-  <div id="app"><div class="boot"><span class="brand-mark">J</span><p>正在整理你的写作书桌…</p></div></div>
+  <div id="app"><div class="boot"><span class="brand-mark">J</span><p>正在打开你的写作书桌…</p></div></div>
+  <noscript><p>此练习程序需要启用 JavaScript。启用后导入题库并准备离线，即可在断网时练习。</p></noscript>
   <div id="toast" role="status" aria-live="polite"></div>
   <dialog id="dialog"><div id="dialog-content"></div></dialog>
-  <script type="module" src="app.js?v=410"></script>
+  <script type="module" src="app.js?v=420"></script>
 </body>
 </html>

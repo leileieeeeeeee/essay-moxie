@@ -5,3 +5,4 @@ CORPUS_AUDIT.md
 .env
 .env.*
 !.env.example
+IELTS_Offline_*.json

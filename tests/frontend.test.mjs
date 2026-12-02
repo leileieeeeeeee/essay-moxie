@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 import {esc} from '../ui/charts.js';
-import {applyRecord} from '../ui/state.js';
+import {applyRecord,normalizePractice,backupData,validateBackup,loadState,saveState,markRecord} from '../ui/state.js';
+import {makeCloze} from '../lib/training.js';
+import {validateChart} from '../lib/ai-contracts.js';
 import {normalizeAPIUsage,requestAI} from '../lib/ai.js';
 
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
@@ -20,7 +22,7 @@ function stateFor(owner='account-a') {
 
 test('account change archives the first account and never adopts its drafts into the second',()=>{
   const data=new Map(),original=stateFor();
-  const sandbox=loadFunction('adoptOwner',{state:original,localStorage:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)},selected:'task1-16',latestEvaluation:null,currentClozeKey:'',persist(){}});
+  const sandbox=loadFunction('adoptOwner',{state:original,localStorage:{getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v)},selected:'task1-16',latestEvaluation:null,currentClozeKey:'',restorePractice(){},persist(){}});
   sandbox.adoptOwner('account-b');
   assert.equal(sandbox.state.ownerAccountId,'account-b');
   assert.deepEqual(Object.keys(sandbox.state.drafts),[]);
@@ -144,7 +146,7 @@ test('successful evaluation saves measured metadata with the original essay atte
   const attempt={id:'a1',essayId:'task2-06',text:'My submitted essay',mode:'writing'};
   const saved=[];
   const sandbox=loadFunction('callEvaluate',{
-    busy:null,active:()=>({id:'task2-06',task:2}),currentTask:()=>({id:'task2-06',prompt:'Question'}),saveWriting:()=>attempt,
+    offlineNow:()=>false,localSaveOK:true,persist(){},busy:null,active:()=>({id:'task2-06',task:2}),currentTask:()=>({id:'task2-06',prompt:'Question'}),saveWriting:()=>attempt,
     sync:{getSession:()=>({user:{id:'u'}})},abortController:null,AbortController,aiMessage:'',render(){},
     evaluationInput:async()=>({task:2,prompt:'Question',essay:attempt.text}),requestAI:async()=>result,
     state:{attempts:[],settings:{}},changed:(kind,id,data)=>saved.push({kind,id,data}),markStudy(){},latestEvaluation:null,aiState:'unknown',view:'work',selected:'task2-06',workTab:'write',toast(){},loginModal(){}
@@ -154,4 +156,189 @@ test('successful evaluation saves measured metadata with the original essay atte
   assert.deepEqual(saved[0].data.evaluation.usage,usage);
   assert.deepEqual(saved[0].data.apiUsage,usage);
   assert.equal(saved[0].data.apiModel,'test-model');
+});
+
+async function bootApplication({loaded=null,online=true,session=true,hash=''}={}) {
+  const events={window:{},document:{}},requests=[],saved=[],app={innerHTML:''};
+  const state={schema:1,selected:'practice-original',practice:normalizePractice(),drafts:{},attempts:[],words:[],generated:{},study:{},records:{},settings:{examDate:'2026-12-12',targetBand:6.5},migration:{status:'fresh'}};
+  const elements={app};
+  const sandbox=vm.createContext({
+    loadState:()=>state,migrateLegacy:()=>true,normalizePractice,saveState:s=>{saved.push(JSON.stringify(s));return true},markRecord,applyRecord,backupData,validateBackup,esc,
+    document:{documentElement:{dataset:{}},visibilityState:'visible',activeElement:null,getElementById:id=>elements[id]||null,querySelectorAll:()=>[],addEventListener:(name,fn)=>events.document[name]=fn},
+    window:{addEventListener:(name,fn)=>events.window[name]=fn,scrollTo(){}},location:{hash,href:'https://example.test/practice/'},history:{replaceState(){}},navigator:{onLine:online},
+    createSyncClient:()=>({getSession:()=>session?{user:{id:'saved-account'},expiresAt:0}:null,getUser:async()=>requests.push('auth'),loadRecords:async()=>requests.push('sync')}),
+    loadOfflineCorpus:async()=>loaded,getOfflineStatus:async()=>({ready:false,appReady:false,corpusReady:!!loaded,supported:true,essayCount:loaded?.corpus.essays.length||0,imageCount:0,assetCount:0}),
+    fetch:async()=>{requests.push('fetch');throw Error('unexpected network')},requestAI:async()=>{requests.push('ai');throw Error('unexpected AI')},
+    setInterval(){},setTimeout(){},clearTimeout(){},URL,Date,Intl,console
+  });
+  const executable=source.replace(/^import .*?;\n/gm,'');
+  await vm.runInContext(`(async()=>{${executable}\n})()`,sandbox);
+  return {sandbox,events,requests,saved,app,state};
+}
+
+test('empty public application opens an import screen with an expired saved login and makes no network requests',async()=>{
+  const app=await bootApplication();
+  assert.ok(app.app.innerHTML.includes('导入离线题库'));
+  assert.ok(app.app.innerHTML.includes('打开网页无需账号'));
+  assert.ok(!app.app.innerHTML.includes('题库暂时没有加载成功'));
+  assert.deepEqual(app.requests,[]);
+  app.events.window.online();
+  app.events.window.offline();
+  app.sandbox.document.visibilityState='hidden';
+  app.events.document.visibilitychange();
+  app.events.window.pagehide();
+  assert.deepEqual(app.requests,[]);
+  assert.ok(app.saved.length>0,'local state flushes without calling the account service');
+});
+
+test('current corpus counts support a single original Task 2 without fixed IDs or network',async()=>{
+  const essay={id:'practice-original',task:2,number:1,title:'A small original test',titleZh:'原创测试',topic:'Learning',questionType:'opinion',questionTypeZh:'观点判断',prompt:'Which skill would you choose to learn?',paragraphs:['I would choose a skill that I can practise every day.'],paragraphRoles:['Opinion'],modelAvailable:true,modelComplete:true,imagePaths:[],notes:[]};
+  const app=await bootApplication({loaded:{corpus:{essays:[essay],recommendedStartIds:[]}}});
+  assert.ok(app.app.innerHTML.includes('当前题库 · 1 题'));
+  assert.ok(app.app.innerHTML.includes('/ 1 篇'));
+  assert.ok(!app.app.innerHTML.includes('58道'));
+  assert.deepEqual(app.requests,[]);
+});
+
+test('ordinary draft updates only persist locally and do not invoke cloud services',()=>{
+  const state={records:{}},writes=[];
+  const sandbox=loadFunction('changed',{state,markRecord,persist:()=>writes.push('local'),sync:{getUser(){throw Error('network must not occur')}}});
+  sandbox.changed('draft','original',{id:'original',text:'A new sentence.'});
+  assert.deepEqual(writes,['local']);
+  assert.equal(state.records['ielts-v1-draft-original'].payload.data.text,'A new sentence.');
+  assert.equal(state.records['ielts-v1-draft-original'].dirty,true);
+});
+
+test('reopening restores the same paragraph, cloze positions, and saved answers',()=>{
+  const originalStorage=globalThis.localStorage;
+  const values=new Map();
+  globalThis.localStorage={getItem:k=>values.get(k)||null,setItem:(k,v)=>values.set(k,v)};
+  try {
+    const originalText='We can learn a useful skill by practising slowly and comparing each attempt with the previous one.';
+    const settings={essayId:'original-1',view:'work',tab:'recall',rate:75,scope:'1',hint:false,fullMode:false,seed:49};
+    const cloze=makeCloze(originalText,{rate:settings.rate,seed:settings.seed});
+    const positions=cloze.tokens.filter(t=>t.blank).map(t=>t.index);
+    const key=`original-1-recall-1-75-blanks-49`;
+    const state=stateFor();state.selected='original-1';state.practice=settings;state.drafts={[key]:{id:key,answers:{[positions[0]]:'retained'}}};
+    assert.equal(saveState(state),true);
+    const reloaded=loadState();
+    const sandbox=loadFunction('restorePractice',{state:reloaded,selected:reloaded.selected,normalizePractice,workTab:'read',rate:25,scope:'all',hint:true,fullMode:true,seed:1,currentClozeKey:'old',recallResult:null});
+    sandbox.restorePractice();
+    assert.equal(sandbox.workTab,'recall');assert.equal(sandbox.scope,'1');assert.equal(sandbox.rate,75);assert.equal(sandbox.hint,false);assert.equal(sandbox.seed,49);assert.equal(sandbox.fullMode,false);
+    const next=makeCloze(originalText,{rate:sandbox.rate,seed:sandbox.seed});
+    assert.deepEqual(next.tokens.filter(t=>t.blank).map(t=>t.index),positions);
+    assert.equal(reloaded.drafts[key].answers[positions[0]],'retained');
+  } finally {if(originalStorage===undefined)delete globalThis.localStorage;else globalThis.localStorage=originalStorage;}
+});
+
+test('page hiding flushes text that has not received its last input event',()=>{
+  const drafts={writing:{text:'Previous text.'}},state={drafts},persisted=[];
+  const sandbox=loadFunction('flushDrafts',{view:'work',workTab:'write',active:()=>({id:'original-1'}),$:id=>id==='writing-text'?{value:'The final sentence typed before switching apps.'}:null,writingKey:()=> 'writing',draftFor:key=>drafts[key],currentTask:()=>({id:'original-1'}),setDraft:(id,patch)=>Object.assign(drafts[id],patch),persist:()=>{persisted.push(drafts.writing.text);return true},state});
+  assert.equal(sandbox.flushDrafts(),true);
+  assert.equal(persisted[0],'The final sentence typed before switching apps.');
+});
+
+test('a failed local save is reported as failed and retains the in-memory draft for export',()=>{
+  const state={drafts:{d:{text:'Keep this unsaved text.'}}},messages=[];
+  const sandbox=loadFunction('persist',{state,selected:'original',view:'work',workTab:'write',rate:50,scope:'0',hint:false,fullMode:false,seed:7,localSaveOK:true,lastStorageWarning:0,saveState:()=>false,updateSaveIndicators(){},toast:(...args)=>messages.push(args)});
+  assert.equal(sandbox.persist(),false);
+  assert.equal(sandbox.localSaveOK,false);
+  assert.equal(state.drafts.d.text,'Keep this unsaved text.');
+  assert.ok(messages[0][0].includes('保存失败'));
+  assert.equal(messages[0][1],true);
+});
+
+test('offline AI evaluation saves the essay first and never calls login or the AI service',async()=>{
+  const operations=[];
+  const sandbox=loadFunction('callEvaluate',{busy:null,active:()=>({id:'original',task:2}),currentTask:()=>({id:'original'}),saveWriting:()=>{operations.push('save');return{id:'attempt',text:'My essay.'}},offlineNow:()=>true,localSaveOK:true,aiMessage:'',toast(){},render(){},loginModal:()=>operations.push('login'),requestAI:()=>operations.push('ai')});
+  await sandbox.callEvaluate();
+  assert.deepEqual(operations,['save']);
+  assert.ok(sandbox.aiMessage.includes('AI 评价需要联网'));
+});
+
+test('only a verified local image mapping or an explicitly bundled source can render an image',()=>{
+  const known=loadFunction('isKnownImage',{trustedImages:new Set(['assets/original.png'])}).isKnownImage;
+  const local=loadFunction('safeCorpusImage',{isKnownImage:known,resolveCorpusImage:()=>null,bundledCorpus:false,corpusOrigin:'local',URL,location:{href:'https://example.test/app/'}});
+  for(const path of ['https://tracker.example/secret.png','//tracker.example/p.png','data:image/png;base64,YQ==','assets/../other.png','assets/missing.png','assets/original.png'])assert.equal(local.safeCorpusImage(path),'');
+  const mapped=loadFunction('safeCorpusImage',{isKnownImage:known,resolveCorpusImage:()=> 'data:image/png;base64,YQ==',bundledCorpus:false,corpusOrigin:'local'});
+  assert.equal(mapped.safeCorpusImage('assets/original.png'),'data:image/png;base64,YQ==');
+  const privateView=loadFunction('safeCorpusImage',{isKnownImage:known,resolveCorpusImage:()=>null,bundledCorpus:true,corpusOrigin:'bundled',URL,location:{href:'https://example.test/app/'}});
+  assert.equal(privateView.safeCorpusImage('assets/original.png'),'https://example.test/app/assets/original.png');
+  assert.equal(privateView.safeCorpusImage('https://tracker.example/p.png'),'');
+});
+
+test('untrusted backup image URLs and generated image charts never become page resources',()=>{
+  const safeChart=loadFunction('renderSafeChart',{validateChart,renderChart(){throw Error('untrusted chart must not render')}}).renderSafeChart;
+  const sandbox=loadFunction('promptPanel',{esc,renderSafeChart:safeChart,safeCorpusImage:()=>'',sourceLine:()=>'',renderUsage:()=>''});
+  const html=sandbox.promptPanel({task:1},{prompt:'An original practice question',imagePaths:['https://tracker.example/p.png','javascript:alert(1)']});
+  assert.ok(!html.includes('src='));assert.ok(!html.includes('href='));assert.ok(!html.includes('tracker.example'));
+  const chart=sandbox.promptPanel({task:1},{prompt:'An original practice question',origin:'local',chart:{type:'image',dataUrl:'https://tracker.example/p.png'}});
+  assert.ok(!chart.includes('tracker.example'));assert.ok(!chart.includes('<img'));
+});
+
+test('failed corpus import preserves the current corpus and never displays import success',async()=>{
+  const old={essays:[{id:'original'}]},messages=[],applied=[];
+  const sandbox=loadFunction('installOfflineCorpus',{corpus:old,offlineBusy:'',busy:null,flushDrafts(){},offlineMessage:'',offlineProgress:null,updateOfflinePanels(){},reportOfflineProgress(){},importOfflineCorpus:async()=>{throw Error('本机存储空间不足，原有题库保留。')},applyCorpus:c=>applied.push(c),refreshOfflineState:async()=>({ready:true}),route(){},toast:(message,error)=>messages.push({message,error})});
+  await sandbox.installOfflineCorpus({name:'new-pack.json'});
+  assert.equal(sandbox.corpus,old);assert.equal(applied.length,0);assert.equal(sandbox.offlineBusy,'');assert.ok(sandbox.offlineMessage.includes('原有题库保留'));
+  assert.equal(messages.length,1);assert.equal(messages[0].error,true);assert.ok(!messages[0].message.includes('已保存在本机'));
+});
+
+test('training backup explicitly excludes credentials and the separate large corpus',()=>{
+  const state=stateFor();state.practice=normalizePractice({tab:'recall',rate:50});
+  state.access_token='must-not-export';state.session={refresh_token:'must-not-export'};state.corpus={largeImage:'must-not-export'};state.apiKey='must-not-export';
+  const backup=backupData(state),serialized=JSON.stringify(backup);
+  assert.ok(!serialized.includes('must-not-export'));
+  assert.equal(backup.state.practice.rate,50);
+  assert.equal(validateBackup(backup).drafts.private.text,'A private draft');
+});
+
+test('saved blank positions remain unchanged after scoring adds new priority words',()=>{
+  const text='Small regular practice makes difficult tasks easier because each careful attempt reveals one useful detail to improve tomorrow.';
+  const draft={},state={attempts:[]};
+  const textFingerprint=loadFunction('textFingerprint').textFingerprint;
+  const sandbox=loadFunction('buildSavedCloze',{draftFor:()=>draft,makeCloze,rate:25,seed:8,state,textFingerprint,setDraft:(_key,patch)=>Object.assign(draft,patch)});
+  const before=sandbox.buildSavedCloze({id:'original'},text,'draft');
+  const newPriority=before.tokens.find(t=>t.isWord&&!t.blank).text;
+  state.attempts.push({essayId:'original',mode:'recall',wrong:[{expected:newPriority}]});
+  const withoutSavedLayout=makeCloze(text,{rate:25,seed:8,priorityWords:[newPriority]});
+  assert.notDeepEqual(withoutSavedLayout.hiddenIndexes,before.hiddenIndexes,'a meaningful change in priority would otherwise move a blank');
+  const restored=sandbox.buildSavedCloze({id:'original'},text,'draft');
+  assert.deepEqual([...restored.hiddenIndexes],[...before.hiddenIndexes]);
+  assert.deepEqual(restored.tokens.filter(t=>t.blank).map(t=>t.index),before.tokens.filter(t=>t.blank).map(t=>t.index));
+});
+
+function filePickerDocument() {
+  const inputs=[];
+  const document={body:{appendChild(input){input.attached=true;inputs.push(input)}},createElement(tag){assert.equal(tag,'input');return {attached:false,files:[],events:{},addEventListener(name,fn){this.events[name]=fn},click(){assert.equal(this.attached,true,'file chooser must stay attached when opened')},remove(){this.attached=false}}}};
+  return {document,inputs};
+}
+
+test('corpus file picker stays attached through selection and is removed after import or cancellation',async()=>{
+  const {document,inputs}=filePickerDocument();let finishImport;const imports=[];
+  const sandbox=loadFunction('chooseOfflineCorpus',{offlineBusy:'',busy:null,toast(){},document,installOfflineCorpus:file=>{imports.push(file);return new Promise(resolve=>finishImport=resolve)}});
+  sandbox.chooseOfflineCorpus();
+  const input=inputs[0],file={name:'original-pack.json'};input.files=[file];
+  const pending=input.onchange();
+  assert.equal(input.attached,true);
+  assert.deepEqual(imports,[file]);
+  finishImport();await pending;
+  assert.equal(input.attached,false);
+  sandbox.chooseOfflineCorpus();inputs[1].events.cancel();
+  assert.equal(inputs[1].attached,false);
+  assert.equal(imports.length,1);
+});
+
+test('backup and wordbook file picker stays attached through parsing and cleans up failed selections',async()=>{
+  const {document,inputs}=filePickerDocument(),values=[],errors=[];
+  const sandbox=loadFunction('pickJSON',{document,toast:message=>errors.push(message)});
+  sandbox.pickJSON(value=>{assert.equal(inputs[0].attached,true);values.push(value)});
+  inputs[0].files=[{size:10,text:async()=>'{"original":1}'}];
+  await inputs[0].onchange();
+  assert.equal(values[0].original,1);assert.equal(inputs[0].attached,false);
+  sandbox.pickJSON(()=>{throw Error('must not parse invalid data')});
+  inputs[1].files=[{size:10,text:async()=>'{invalid'}];
+  await inputs[1].onchange();
+  assert.equal(inputs[1].attached,false);assert.equal(errors.length,1);
+  sandbox.pickJSON(()=>{});inputs[2].events.cancel();assert.equal(inputs[2].attached,false);
 });

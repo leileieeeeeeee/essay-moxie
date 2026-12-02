@@ -1,1 +1,26 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#254d43"><title>雅思写作室 · 新版入口</title><style>body{font:15px/1.9 system-ui,"Microsoft YaHei",sans-serif;margin:0;background:#f5f5ef;color:#254d43;display:grid;place-items:center;min-height:100vh}main{max-width:560px;margin:20px;padding:40px;background:#fff;border:1px solid #dfe6d6;border-radius:20px}h1{font-size:27px}p{color:#71806a}a{display:inline-block;background:#254d43;border-radius:9px;padding:12px 22px;color:white;text-decoration:none;margin:10px 0}small{color:#87977d}</style></head><body><main><small>JAMIN · IELTS WRITING STUDIO</small><h1>雅思写作室已更新。</h1><p>大小作文、Simon范文、渐进默写、同类练笔和词句本，已经搬到你的私人训练页。</p><a id="open-studio" href="https://jamin-ielts-writing-studio.tender-vole-1653.chatgpt.site">进入新版雅思写作室 →</a><p id="redirect-status">正在打开新版…</p><small>完整上传资料仅在私人训练页展示。旧本机题库会保留归档；登录同步请使用原邮箱与密码。</small></main><script src="redirect.js"></script></body></html>
+<!doctype html>
+<!-- ielts-offline-app:v1 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#254d43">
+  <meta name="description" content="雅思大小作文专项练习。导入题库后可离线读范文、填空、默写、写作并保存；AI 仅在主动使用时连接。">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="雅思写作">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css?v=420">
+  <title>Jamin · 雅思写作训练</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">跳到训练内容</a>
+  <div id="app"><div class="boot"><span class="brand-mark">J</span><p>正在打开你的写作书桌…</p></div></div>
+  <noscript><p>此练习程序需要启用 JavaScript。启用后导入题库并准备离线，即可在断网时练习。</p></noscript>
+  <div id="toast" role="status" aria-live="polite"></div>
+  <dialog id="dialog"><div id="dialog-content"></div></dialog>
+  <script type="module" src="app.js?v=420"></script>
+</body>
+</html>
