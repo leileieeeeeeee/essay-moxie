@@ -182,7 +182,7 @@ test('HTML disguised as JavaScript and redirected resources cannot enter the app
 
 test('a newer worker can serve the previous complete app while a replacement is not prepared', async () => {
   const sw = worker(); await sw.message('IELTS_PREPARE_OFFLINE');
-  const source = fs.readFileSync(root + 'sw.js', 'utf8').replace('2026-12-02-offline-v1', '2026-12-03-offline-v2').replaceAll('?v=420', '?v=421').replace("'./ui/state.js',", "'./lib/future-module.js', './ui/state.js',").replace("'./ui/charts.js'", "'./ui/renamed-charts.js'");
+  const source = fs.readFileSync(root + 'sw.js', 'utf8').replace(/const APP_VERSION = '[^']+'/, "const APP_VERSION = 'test-next-version'").replaceAll('?v=420', '?v=421').replace("'./ui/state.js',", "'./lib/future-module.js', './ui/state.js',").replace("'./ui/charts.js'", "'./ui/renamed-charts.js'");
   const updated = worker(sw.storage, source); updated.setNetwork(() => { throw new Error('Offline'); });
   const status = await updated.message('IELTS_OFFLINE_STATUS');
   assert.equal(status.status.appReady, true); assert.equal(status.status.updateAvailable, true);

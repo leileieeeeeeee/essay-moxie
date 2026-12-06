@@ -1,5 +1,5 @@
 'use strict';
-const APP_VERSION = '2026-12-02-offline-v1';
+const APP_VERSION = '2026-12-06-writing-v1';
 const CACHE_PREFIX = 'ielts-offline-app-';
 const APP_ASSETS = [
   './index.html', './app.js?v=420', './styles.css?v=420', './manifest.webmanifest',
