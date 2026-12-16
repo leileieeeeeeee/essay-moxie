@@ -1,14 +1,14 @@
 'use strict';
-const prefix='lexi-ielts-pages-', name=prefix+'d126317d9bd785db', scope=self.registration.scope;
+const prefix='lexi-ielts-pages-', name=prefix+'3b33b752fbd1f23d', scope=self.registration.scope;
 const assets=[
   "./",
   "./manifest.webmanifest",
   "./icon-192.png",
   "./icon-512.png",
   "./style.css?v=92d14e350171",
-  "./app.js?v=6a71031596f5",
+  "./app.js?v=d643e7a30eed",
   "./sync.js?v=964f118eb461",
-  "./start.js?v=acab91cd5685",
+  "./start.js?v=a219999f6c16",
   "./words/00.json?v=c114ff80250d",
   "./words/01.json?v=77f68a0ff78f",
   "./words/02.json?v=a752afa313ca",
@@ -19,15 +19,37 @@ const assets=[
   "./words/07.json?v=d40b804a33a5",
   "./words/08.json?v=bd8a43566359"
 ].map(k=>new URL(k,scope).href);
+async function forAssets(list,loadOne){
+  let cursor=0;
+  const out=new Array(list.length);
+  async function worker(){
+    while(cursor<list.length){
+      const i=cursor++;
+      for(let n=0;n<3;n++){
+        const c=new AbortController();
+        const timer=setTimeout(()=>c.abort(),15000);
+        try{
+          out[i]=await loadOne(list[i],i,c.signal,n);
+          break;
+        }catch(error){
+          if(n===2||error.noRetry)throw error;
+        }finally{clearTimeout(timer)}
+        await new Promise(resolve=>setTimeout(resolve,500*2**n+Math.random()*250));
+      }
+    }
+  }
+  await Promise.all(Array.from({length:3},worker));
+  return out;
+}
 self.addEventListener('install',event=>event.waitUntil((async()=>{
   const store=await caches.open(name);
-  await Promise.all(assets.map(async url=>{
-    const res=await fetch(url,{cache:url.includes('?v=')?'default':'no-cache',credentials:'same-origin'});
-    if(!res.ok||res.redirected)throw Error('Missing asset');
-    if(url===assets[0]&&!(await res.clone().text()).includes('./start.js?v=acab91cd5685'))throw Error('Waiting for the new page');
-    if(url.includes('/words/')){const rows=await res.clone().json();if(!Array.isArray(rows)||rows.length<1000)throw Error('Incomplete data')}
+  await forAssets(assets,async (url,i,signal,attempt)=>{
+    const res=await fetch(url,{signal,cache:attempt?'reload':url.includes('?v=')?'default':'no-cache',credentials:'same-origin'});
+    if(!res.ok||res.redirected)throw Object.assign(Error('Missing asset'),{noRetry:res.status>=400&&res.status<500&&res.status!==408});
+    if(url===assets[0]&&!(await res.clone().text()).includes('./start.js?v=a219999f6c16'))throw Error('Waiting for the new page');
+    if(url.includes('/words/')){const rows=await res.clone().json();if(!Array.isArray(rows)||rows.length!==(url.includes('/08.json?')?1009:1200))throw Error('Incomplete data')}
     await store.put(url,res);
-  }));
+  });
   await self.skipWaiting();
 })()));
 self.addEventListener('activate',event=>event.waitUntil((async()=>{

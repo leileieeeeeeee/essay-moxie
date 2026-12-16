@@ -363,14 +363,16 @@ async function init(){
  else if('serviceWorker'in navigator){
   try{
    const registered=await navigator.serviceWorker.register('./sw.js',{scope:'./',updateViaCache:'none'});
-   const check=async()=>{
+   const check=()=>{
      const worker=registered.active;
+     if(worker&&worker.state==='activating')worker.addEventListener('statechange',check,{once:true});
      ready=!!worker&&worker.state==='activated'&&registered.scope===new URL('./',location.href).href;
      status();
    };
    navigator.serviceWorker.addEventListener('controllerchange',check);
+   const installing=registered.installing;
+   if(installing)installing.addEventListener('statechange',check);
    await navigator.serviceWorker.ready;check();
   }catch(e){ready=false;status()}
  }
 }
-
