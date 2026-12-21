@@ -1,10 +1,10 @@
 'use strict';
-const APP_VERSION = '2026-12-21-models-v2';
+const APP_VERSION = '2026-12-21-models-v3-timeout';
 const CACHE_PREFIX = 'ielts-offline-app-';
 const APP_ASSETS = [
-  './index.html', './app.js?v=441', './styles.css?v=441', './manifest.webmanifest',
+  './index.html', './app.js?v=442', './styles.css?v=442', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
-  './lib/training.js', './lib/ai.js?v=441', './lib/ai-contracts.js', './lib/sync.js', './lib/offline.js',
+  './lib/training.js', './lib/ai.js?v=442', './lib/ai-contracts.js', './lib/sync.js', './lib/offline.js',
   './ui/state.js', './ui/charts.js'
 ];
 const BASE = new URL('./', self.location.href);

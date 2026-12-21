@@ -213,3 +213,16 @@ test('model selection is allowlisted, authenticated and quota checked; no silent
   r=await handler(post({...body,modelChoice:'gpt-6.3-astra'}));assert.equal(r.status,503);assert.equal(sent[1].model,'gpt-6.3-astra');
   r=await handler(post({...body,modelChoice:'gpt-4.1'}));assert.equal(r.status,503);assert.equal(sent[2].model,'gpt-4.1');assert.equal(sent[2].reasoning_effort,undefined);
 });
+
+test('Astra gets a 120s provider budget without fast-mode charges or automatic retries',async()=>{
+  const durations=[],sent=[];
+  const handler=createHandler(env,{timeoutSignal:ms=>{durations.push(ms);return AbortSignal.abort(new DOMException('timeout','TimeoutError'));},fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/auth/v1/user'))return response({id:'user-1'});
+    if(url.includes('ielts_ai_reserve_quota'))return response({allowed:true});
+    sent.push(JSON.parse(opts.body));throw new DOMException('timeout','TimeoutError');
+  }});
+  const body={action:'evaluate',input:{task:2,prompt:'A question',essay:'A response'}};
+  let r=await handler(post({...body,modelChoice:'gpt-6.3-astra'}));
+  assert.equal(r.status,504);assert.match((await r.json()).error.message,/120 秒/);assert.equal(sent.length,1);assert.equal(sent[0].reasoning_effort,'low');assert.equal(sent[0].service_tier,undefined);
+  r=await handler(post({...body,modelChoice:'gpt-6.2-sol'}));assert.equal(r.status,504);assert.match((await r.json()).error.message,/70 秒/);assert.deepEqual(durations,[120000,70000]);assert.equal(sent.length,2);
+});

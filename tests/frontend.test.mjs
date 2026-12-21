@@ -6,7 +6,7 @@ import {esc} from '../ui/charts.js';
 import {applyRecord,normalizePractice,backupData,validateBackup,loadState,saveState,markRecord} from '../ui/state.js';
 import {makeCloze} from '../lib/training.js';
 import {validateChart} from '../lib/ai-contracts.js';
-import {normalizeAPIUsage,requestAI} from '../lib/ai.js';
+import {normalizeAPIUsage,requestAI,requestTimeoutMs} from '../lib/ai.js';
 
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
 function loadFunction(name,context={}) {
@@ -346,3 +346,5 @@ test('backup and wordbook file picker stays attached through parsing and cleans 
 
 test('coaching cards escape feedback and identify optional improvements',()=>{const s=loadFunction('renderEvaluation',{esc,renderUsage:()=>''});const injected='<img src=x onerror=alert(1)>';const html=s.renderEvaluation({estimatedBand:7,criteria:[],priorities:[{type:'upgrade',original:injected,correction:'More precise',reason:'Optional'}],coaching:{targetBand:8,baselineBand:6.5,gaps:[{code:'CC',gap:injected,advice:'Group ideas'}],logic:{diagnosis:injected,steps:['Explain'],example:injected},stagePlan:'7 to 8'}});assert.match(html,/Band 8.0/);assert.match(html,/建议优化/);assert.ok(!html.includes('<img'));assert.match(html,/&lt;img/);});
 
+
+test('browser timeout exceeds Astra backend limit and preserves fast models',()=>{assert.equal(requestTimeoutMs('evaluate','gpt-6.3-astra'),145000);assert.equal(requestTimeoutMs('evaluate','configured'),145000);assert.equal(requestTimeoutMs('evaluate','gpt-6.2-sol'),95000);assert.equal(requestTimeoutMs('health'),20000);});
