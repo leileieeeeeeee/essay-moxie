@@ -149,7 +149,7 @@ test('successful evaluation saves measured metadata with the original essay atte
   const sandbox=loadFunction('callEvaluate',{
     offlineNow:()=>false,localSaveOK:true,persist(){},busy:null,active:()=>({id:'task2-06',task:2}),currentTask:()=>({id:'task2-06',prompt:'Question'}),saveWriting:()=>attempt,
     sync:{getSession:()=>({user:{id:'u'}})},abortController:null,AbortController,aiMessage:'',render(){},
-    evaluationInput:async()=>({task:2,prompt:'Question',essay:attempt.text}),requestAI:async()=>result,
+    evaluationInput:async()=>({task:2,prompt:'Question',essay:attempt.text}),scoreModel:()=> 'gpt-6.2-sol',requestAI:async(action,input,options)=>{assert.equal(options.modelChoice,'gpt-6.2-sol');return result},
     state:{attempts:[],settings:{}},changed:(kind,id,data)=>saved.push({kind,id,data}),markStudy(){},latestEvaluation:null,aiState:'unknown',view:'work',selected:'task2-06',workTab:'write',toast(){},loginModal(){}
   });
   await sandbox.callEvaluate();
@@ -345,3 +345,4 @@ test('backup and wordbook file picker stays attached through parsing and cleans 
 });
 
 test('coaching cards escape feedback and identify optional improvements',()=>{const s=loadFunction('renderEvaluation',{esc,renderUsage:()=>''});const injected='<img src=x onerror=alert(1)>';const html=s.renderEvaluation({estimatedBand:7,criteria:[],priorities:[{type:'upgrade',original:injected,correction:'More precise',reason:'Optional'}],coaching:{targetBand:8,baselineBand:6.5,gaps:[{code:'CC',gap:injected,advice:'Group ideas'}],logic:{diagnosis:injected,steps:['Explain'],example:injected},stagePlan:'7 to 8'}});assert.match(html,/Band 8.0/);assert.match(html,/建议优化/);assert.ok(!html.includes('<img'));assert.match(html,/&lt;img/);});
+

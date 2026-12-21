@@ -71,3 +71,7 @@ npm test
 旧程序保留在 Git 历史与 `backup/pre-ielts-20261129` 分支。此前的本机题库归档可在「设置」中导出；旧云端题库不混入新版界面。训练备份与离线题库是两份独立文件：恢复练习答案后仍需导入对应题库才能继续编辑。
 
 官方评分参考：https://ielts.org/take-a-test/test-types/ielts-academic-test/ielts-academic-format-writing
+
+
+### 评分模型与校准
+设置及写作页可切换原服务端配置、GPT-4.1、GPT-6.2 Sol、GPT-6.3 Astra。使用同一现有 API 密钥、账号认证与配额；出题仍使用服务端配置，不自动切换或重试。盲测面板使用相同评价接口，官方分数只用于本地比较，结果不写入练习记录。模型可用性须以实际 API 项目权限和请求为准。

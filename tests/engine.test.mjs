@@ -198,3 +198,18 @@ test('Edge body limit and Task1 missing image fail before quota or inference',as
   let calls=0;const handler=createHandler(env,{fetchImpl:async()=>{calls++;return response({id:'user-1'});}});
   const r=await handler(post({action:'evaluate',input:{task:1,prompt:'Graph',essay:'The graph shows a change.'}}));assert.equal(r.status,400);assert.equal(calls,1);
 });
+
+
+test('model selection is allowlisted, authenticated and quota checked; no silent fallback',async()=>{
+  let sent=[],quota=0;
+  const handler=createHandler(env,{fetchImpl:async(url,opts)=>{
+    if(url.endsWith('/auth/v1/user'))return response({id:'user-1'});
+    if(url.includes('ielts_ai_reserve_quota')){quota++;return response({allowed:true});}
+    sent.push(JSON.parse(opts.body));return response({error:{code:'model_not_found'}},404);
+  }});
+  const body={action:'evaluate',input:{task:2,prompt:'A question',essay:'A response'}};
+  let r=await handler(post({...body,modelChoice:'arbitrary-expensive-model'}));assert.equal(r.status,400);assert.equal(quota,0);assert.equal(sent.length,0);
+  r=await handler(post({...body,modelChoice:'gpt-6.2-sol'}));assert.equal(r.status,503);assert.equal((await r.json()).error.code,'model_unavailable');assert.equal(quota,1);assert.equal(sent.length,1);assert.equal(sent[0].model,'gpt-6.2-sol');assert.equal(sent[0].reasoning_effort,'low');
+  r=await handler(post({...body,modelChoice:'gpt-6.3-astra'}));assert.equal(r.status,503);assert.equal(sent[1].model,'gpt-6.3-astra');
+  r=await handler(post({...body,modelChoice:'gpt-4.1'}));assert.equal(r.status,503);assert.equal(sent[2].model,'gpt-4.1');assert.equal(sent[2].reasoning_effort,undefined);
+});
