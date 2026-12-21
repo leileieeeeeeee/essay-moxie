@@ -226,3 +226,15 @@ test('Astra gets a 120s provider budget without fast-mode charges or automatic r
   assert.equal(r.status,504);assert.match((await r.json()).error.message,/120 秒/);assert.equal(sent.length,1);assert.equal(sent[0].reasoning_effort,'low');assert.equal(sent[0].service_tier,undefined);
   r=await handler(post({...body,modelChoice:'gpt-6.2-sol'}));assert.equal(r.status,504);assert.match((await r.json()).error.message,/70 秒/);assert.deepEqual(durations,[120000,70000]);assert.equal(sent.length,2);
 });
+
+test('Astra probe keeps auth and quota, sends only fixed short JSON and verifies actual model',async()=>{
+  const calls=[];
+  const handler=createHandler(env,{timeoutSignal:ms=>{assert.equal(ms,35000);return new AbortController().signal},fetchImpl:async(url,opts)=>{
+    calls.push(url);
+    if(url.endsWith('/auth/v1/user'))return response({id:'user-1'});
+    if(url.includes('ielts_ai_reserve_quota'))return response({allowed:true});
+    const body=JSON.parse(opts.body);assert.equal(body.model,'gpt-6.3-astra');assert.equal(body.max_completion_tokens,512);assert.equal(body.store,false);assert.ok(!JSON.stringify(body).includes('private essay'));
+    return response({model:'gpt-6.3-astra',choices:[{finish_reason:'stop',message:{content:'{"ok":true}'}}],usage:{total_tokens:100}});
+  }});
+  const r=await handler(post({action:'probe',input:{essay:'private essay'}}));assert.equal(r.status,200);assert.equal((await r.json()).result.ok,true);assert.equal(calls.length,3);
+});
