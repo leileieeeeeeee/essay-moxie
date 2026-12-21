@@ -13,3 +13,7 @@
 /* Keep the source beside recall on desktop, above it on small screens. */
 .recall-layout{grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr)}.recall-question,.recall-answer{min-width:0}.recall-question{position:sticky;top:20px;align-self:start;max-height:calc(100vh - 40px);overflow:auto}.recall-layout .control-bar{flex-wrap:wrap}
 @media(max-width:900px){.recall-layout{grid-template-columns:minmax(0,1fr)}.recall-question{position:static;max-height:none;overflow:visible}}
+
+
+/* Probability scores: responsive, readable distribution. */
+.probability-panel{margin:18px 0}.probability-metrics{margin:12px 0}.probability-row{display:grid;grid-template-columns:3rem minmax(0,1fr) 3.3rem;align-items:center;gap:10px;margin:7px 0;font-variant-numeric:tabular-nums}.probability-row strong{text-align:right}.probability-track{height:12px;border-radius:30px;background:#e2e8e3;overflow:hidden}.probability-fill{height:100%;border-radius:30px;background:#7a9c91}.probability-fill.mode{background:#254d43}.probability-bars{padding:5px 0 10px}

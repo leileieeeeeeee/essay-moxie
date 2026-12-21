@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import {esc} from '../ui/charts.js';
 import {applyRecord,normalizePractice,backupData,validateBackup,loadState,saveState,markRecord} from '../ui/state.js';
 import {makeCloze} from '../lib/training.js';
-import {validateChart} from '../lib/ai-contracts.js';
+import {validateChart,probabilitySummary} from '../lib/ai-contracts.js';
 import {normalizeAPIUsage,requestAI,requestTimeoutMs} from '../lib/ai.js';
 
 const source=readFileSync(new URL('../app.js',import.meta.url),'utf8');
@@ -13,7 +13,7 @@ function loadFunction(name,context={}) {
   const line=source.split('\n').find(line=>new RegExp(`^(?:async )?function ${name}\\(`).test(line));
   assert.ok(line,`${name} exists`);
   const sandbox=vm.createContext({...context});
-  if(name==='renderEvaluation')vm.runInContext(source.split('\n').find(l=>l.startsWith('function renderCoaching(')),sandbox);
+  if(name==='renderEvaluation'){sandbox.probabilitySummary=probabilitySummary;for(const fn of ['renderProbability','renderCoaching'])vm.runInContext(source.split('\n').find(l=>l.startsWith('function '+fn+'(')),sandbox);}
   vm.runInContext(line,sandbox);
   return sandbox;
 }
@@ -348,3 +348,12 @@ test('coaching cards escape feedback and identify optional improvements',()=>{co
 
 
 test('browser timeout exceeds Astra backend limit and preserves fast models',()=>{assert.equal(requestTimeoutMs('evaluate','gpt-6.3-astra'),145000);assert.equal(requestTimeoutMs('evaluate','configured'),145000);assert.equal(requestTimeoutMs('evaluate','gpt-6.2-sol'),95000);assert.equal(requestTimeoutMs('health'),20000);});
+
+test('probability UI displays all four metrics, uncalibrated label and historical fallback',()=>{
+ const sandbox=loadFunction('renderEvaluation',{esc,renderUsage:()=>''});
+ const probabilities=Array(19).fill(0);probabilities[12]=2;probabilities[13]=8;probabilities[14]=65;probabilities[15]=20;probabilities[16]=5;
+ const html=sandbox.renderEvaluation({estimatedBand:7,bandRange:[6.5,7.5],bandProbabilities:probabilities,criteria:[]});
+ for(const x of ['未校准','保底参考（≥90%）','最可能分数','冲刺参考（≥20%）','≥目标 8.0','65%','5%'])assert.ok(html.includes(x),x);
+ assert.ok(sandbox.renderEvaluation({estimatedBand:7,criteria:[]}).includes('暂无概率分布'));
+ assert.ok(!sandbox.renderEvaluation({overallUnavailable:true,bandProbabilities:probabilities,criteria:[]}).includes('考官概率估分'));
+});

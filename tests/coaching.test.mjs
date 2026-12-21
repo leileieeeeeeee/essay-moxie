@@ -1,9 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateAIInput,validateEvaluation,buildEvaluationPrompt} from '../lib/ai-contracts.js';
+import {validateAIInput,validateEvaluation,buildEvaluationPrompt,validateBandProbabilities,probabilitySummary} from '../lib/ai-contracts.js';
 const essay='Public parks can improve health.';
 const input={task:2,prompt:'Should governments invest in parks?',essay,targetBand:9,baselineBand:6.5};
 const codes=['TR','CC','LR','GRA'];
 const raw={estimatedBand:7,bandRange:[6.5,7.5],evidenceSufficient:true,criteria:codes.map(code=>({code,band:7,comment:'Specific evidence',evidence:[essay]})),summary:'Detailed assessment',strengths:[],priorities:[{type:'logic',original:essay,correction:'Explain access and health.',reason:'Develop the mechanism.'}],coaching:{targetBand:9,baselineBand:6.5,gaps:codes.map(code=>({code,gap:'Difference to target',advice:'Practice this'})),logic:{diagnosis:'Explain the mechanism',steps:['Explain why','Support with an example'],example:'Parks reduce barriers.'},stagePlan:'7 → 7.5 → 9'}};
 test('goal settings pass validation and prompt, yet score is independent',()=>{const clean=validateAIInput('evaluate',input);assert.equal(clean.targetBand,9);assert.match(buildEvaluationPrompt(clean),/写作目标 Band 9/);assert.match(buildEvaluationPrompt(clean),/当前自评水平 Band 6.5/);assert.throws(()=>validateAIInput('evaluate',{...input,targetBand:9.5}),/目标/);const high=validateEvaluation(raw,clean);const low=validateEvaluation({...raw,coaching:{...raw.coaching,targetBand:7}},{...clean,targetBand:7});assert.equal(high.estimatedBand,low.estimatedBand);assert.equal(high.coaching.targetBand,9);assert.equal(high.priorities[0].type,'logic');assert.deepEqual(validateEvaluation(high,clean).coaching,high.coaching);assert.throws(()=>validateEvaluation({...raw,coaching:undefined},clean),/目标差距/);});
 test('old evaluations remain valid and target is not an official score',()=>{assert.equal(validateEvaluation({...raw,coaching:undefined},{task:2,essay}).estimatedBand,7);assert.throws(()=>validateEvaluation(raw,{...input,targetBand:8}),/不一致/);});
+
+test('valid distributions yield deterministic lower, modal, stretch and target values',()=>{
+ const p=Array(19).fill(0);p[12]=2;p[13]=8;p[14]=65;p[15]=20;p[16]=5;
+ assert.deepEqual(probabilitySummary(p,7),{mostLikely:7,lowerBand:7,stretchBand:7.5,targetBand:7,targetProbability:90,probabilities:p});
+ assert.equal(probabilitySummary(p,8).targetProbability,5);
+ assert.equal(probabilitySummary(p,9).targetProbability,0);
+ assert.equal(probabilitySummary(p,9).lowerBand,7);
+ assert.deepEqual(validateEvaluation({...raw,bandProbabilities:p},input).bandProbabilities,p);
+ assert.deepEqual(validateEvaluation(validateEvaluation({...raw,bandProbabilities:p},input),input).bandProbabilities,p);
+ assert.match(buildEvaluationPrompt(input),/bandProbabilities 为长度19/);
+});
+test('invalid and missing distributions never become fabricated percentages',()=>{
+ for(const p of [null,[100],Array(19).fill(5),[...Array(18).fill(0),101],[...Array(18).fill(0),100.5]])assert.equal(validateBandProbabilities(p),null);
+ assert.equal(validateEvaluation({...raw,bandProbabilities:[100]},input).bandProbabilities,null);
+ const p=Array(19).fill(0);p[10]=100;assert.equal(probabilitySummary(p,9).lowerBand,5);
+ const task1={...raw,estimatedBand:null,bandRange:null,evidenceSufficient:false,criteria:raw.criteria.map(c=>c.code==='TR'?{...c,code:'TA',band:null}:c),coaching:undefined,bandProbabilities:p};
+ assert.equal(validateEvaluation(task1,{task:1,essay}).bandProbabilities,null);
+});
