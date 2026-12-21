@@ -1,10 +1,10 @@
 'use strict';
-const APP_VERSION = '2026-12-21-models-v1';
+const APP_VERSION = '2026-12-21-models-v2';
 const CACHE_PREFIX = 'ielts-offline-app-';
 const APP_ASSETS = [
-  './index.html', './app.js?v=440', './styles.css?v=440', './manifest.webmanifest',
+  './index.html', './app.js?v=441', './styles.css?v=441', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
-  './lib/training.js', './lib/ai.js', './lib/ai-contracts.js', './lib/sync.js', './lib/offline.js',
+  './lib/training.js', './lib/ai.js?v=441', './lib/ai-contracts.js', './lib/sync.js', './lib/offline.js',
   './ui/state.js', './ui/charts.js'
 ];
 const BASE = new URL('./', self.location.href);
@@ -18,6 +18,7 @@ function allowedAssetURL(value, compatible = false) {
     const relative = url.pathname.startsWith(BASE.pathname) ? url.pathname.slice(BASE.pathname.length) : '';
     const oldModule = compatible && !relative.includes('..') && /^(?:lib|ui)\/[A-Za-z0-9][A-Za-z0-9._-]{0,150}\.js$/.test(relative);
     if (url.origin !== BASE.origin || (!assetPaths.has(url.pathname) && !oldModule) || url.hash) return false;
+    if(relative==='lib/ai.js')return !url.search||/^\?v=\d+$/.test(url.search);
     return /\/(?:app\.js|styles\.css)$/.test(url.pathname) ? /^\?v=\d+$/.test(url.search) : !url.search;
   } catch { return false; }
 }
