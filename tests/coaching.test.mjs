@@ -32,3 +32,9 @@ test('examiner-profile trial is explicit, legacy unchanged and official score is
  assert.doesNotMatch(buildEvaluationPrompt({...input,scoringProfile:'legacy'}),/EXAMINER PHASE/);
  assert.throws(()=>validateAIInput('evaluate',{...input,scoringProfile:'bogus'}),/未知/);
 });
+test('independent examiner receives no target, reference, notes or coaching request',()=>{
+ const clean=validateAIInput('evaluate',{...input,scoringProfile:'examiner-v1',referenceEssay:'REFERENCE_SECRET',sourceNotes:['NOTE_SECRET'],officialBand:9});
+ assert.equal(clean.targetBand,undefined);assert.equal(clean.referenceEssay,undefined);
+ assert.doesNotMatch(buildEvaluationPrompt(clean),/REFERENCE_SECRET|NOTE_SECRET|写作目标|coaching\"/);
+ assert.equal(validateEvaluation({...raw,coaching:undefined},clean).estimatedBand,7);
+});
