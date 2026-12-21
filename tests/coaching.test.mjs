@@ -54,3 +54,17 @@ test('offset fitted on calibration only; preserves probability mass and does not
  const result=applyBandCalibration(7,p,fit);
  assert.equal(result.band,8);assert.equal(result.probabilities[15],50);assert.equal(result.probabilities[17],50);assert.equal(p[14],100);assert.equal(fitBandCalibration([]),null);
 });
+test('segmented calibration fits only designated training rows, keeps scores bounded and monotone',async()=>{
+ const {fitSegmentedBandCalibration,applySegmentedBandCalibration}=await import('../lib/ai-contracts.js');
+ const train=[[5,5.5],[6,7.5],[4.5,4],[5.5,6.5],[7,8.5],[5.5,5.5],[6.5,7.5]].map(([band,official])=>({band,official}));
+ const fit=fitSegmentedBandCalibration(train);
+ assert.deepEqual(fit.bins,[{n:2,offset:0},{n:2,offset:.5},{n:3,offset:1.5}]);
+ assert.equal(applySegmentedBandCalibration(4.5,fit),4.5);
+ assert.equal(applySegmentedBandCalibration(5.5,fit),6);
+ assert.equal(applySegmentedBandCalibration(6,fit),7.5);
+ assert.equal(applySegmentedBandCalibration(7,fit),8.5);
+ assert.equal(applySegmentedBandCalibration(9,fit),9);
+ assert.equal(fitSegmentedBandCalibration(train.slice(0,5)),null);
+ const scores=Array.from({length:19},(_,i)=>applySegmentedBandCalibration(i/2,fit));
+ assert.ok(scores.every((v,i)=>v>=0&&v<=9&&(!i||v>=scores[i-1])));
+});
