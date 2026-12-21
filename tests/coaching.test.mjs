@@ -25,3 +25,10 @@ test('invalid and missing distributions never become fabricated percentages',()=
  const task1={...raw,estimatedBand:null,bandRange:null,evidenceSufficient:false,criteria:raw.criteria.map(c=>c.code==='TR'?{...c,code:'TA',band:null}:c),coaching:undefined,bandProbabilities:p};
  assert.equal(validateEvaluation(task1,{task:1,essay}).bandProbabilities,null);
 });
+test('examiner-profile trial is explicit, legacy unchanged and official score is not accepted as a prompt input',()=>{
+ const clean=validateAIInput('evaluate',{...input,scoringProfile:'anchor-v1',officialBand:9});
+ const prompt=buildEvaluationPrompt(clean);assert.match(prompt,/EXAMINER PHASE/);assert.match(prompt,/Calibration anchors/);
+ assert.equal(clean.officialBand,undefined);assert.ok(prompt.indexOf('EXAMINER PHASE')<prompt.indexOf('【题目】'));assert.ok(prompt.indexOf('【考官概率估分')<prompt.indexOf('【教学设置（仅在独立评分完成后使用）】'));
+ assert.doesNotMatch(buildEvaluationPrompt({...input,scoringProfile:'legacy'}),/EXAMINER PHASE/);
+ assert.throws(()=>validateAIInput('evaluate',{...input,scoringProfile:'bogus'}),/未知/);
+});
