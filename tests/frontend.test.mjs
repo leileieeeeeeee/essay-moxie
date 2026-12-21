@@ -13,6 +13,7 @@ function loadFunction(name,context={}) {
   const line=source.split('\n').find(line=>new RegExp(`^(?:async )?function ${name}\\(`).test(line));
   assert.ok(line,`${name} exists`);
   const sandbox=vm.createContext({...context});
+  if(name==='renderEvaluation')vm.runInContext(source.split('\n').find(l=>l.startsWith('function renderCoaching(')),sandbox);
   vm.runInContext(line,sandbox);
   return sandbox;
 }
@@ -342,3 +343,5 @@ test('backup and wordbook file picker stays attached through parsing and cleans 
   assert.equal(inputs[1].attached,false);assert.equal(errors.length,1);
   sandbox.pickJSON(()=>{});inputs[2].events.cancel();assert.equal(inputs[2].attached,false);
 });
+
+test('coaching cards escape feedback and identify optional improvements',()=>{const s=loadFunction('renderEvaluation',{esc,renderUsage:()=>''});const injected='<img src=x onerror=alert(1)>';const html=s.renderEvaluation({estimatedBand:7,criteria:[],priorities:[{type:'upgrade',original:injected,correction:'More precise',reason:'Optional'}],coaching:{targetBand:8,baselineBand:6.5,gaps:[{code:'CC',gap:injected,advice:'Group ideas'}],logic:{diagnosis:injected,steps:['Explain'],example:injected},stagePlan:'7 to 8'}});assert.match(html,/Band 8.0/);assert.match(html,/建议优化/);assert.ok(!html.includes('<img'));assert.match(html,/&lt;img/);});

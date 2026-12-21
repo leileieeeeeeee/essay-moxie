@@ -1,8 +1,8 @@
 'use strict';
-const APP_VERSION = '2026-12-07-layout-v1';
+const APP_VERSION = '2026-12-21-coaching-v1';
 const CACHE_PREFIX = 'ielts-offline-app-';
 const APP_ASSETS = [
-  './index.html', './app.js?v=420', './styles.css?v=420', './manifest.webmanifest',
+  './index.html', './app.js?v=430', './styles.css?v=430', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
   './lib/training.js', './lib/ai.js', './lib/ai-contracts.js', './lib/sync.js', './lib/offline.js',
   './ui/state.js', './ui/charts.js'
