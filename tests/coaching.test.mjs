@@ -38,3 +38,19 @@ test('independent examiner receives no target, reference, notes or coaching requ
  assert.doesNotMatch(buildEvaluationPrompt(clean),/REFERENCE_SECRET|NOTE_SECRET|写作目标|coaching\"/);
  assert.equal(validateEvaluation({...raw,coaching:undefined},clean).estimatedBand,7);
 });
+test('teacher is separate and cannot override locked assessment',async()=>{
+ const {mergeLockedCoaching}=await import('../lib/ai-contracts.js');
+ const lock=validateEvaluation({...raw,coaching:undefined},{task:2,essay});
+ const clean=validateAIInput('evaluate',{...input,scoringProfile:'coach-v1',lockedEvaluation:lock});
+ const result=mergeLockedCoaching({...raw,estimatedBand:9,criteria:raw.criteria.map(c=>({...c,band:9})),bandProbabilities:Array(19).fill(0)},clean);
+ assert.equal(result.estimatedBand,7);assert.deepEqual(result.criteria,lock.criteria);
+ assert.equal(result.coaching.targetBand,9);assert.match(buildEvaluationPrompt(clean),/已经锁定/);
+});
+test('offset fitted on calibration only; preserves probability mass and does not alter raw input',async()=>{
+ const {fitBandCalibration,applyBandCalibration}=await import('../lib/ai-contracts.js');
+ const fit=fitBandCalibration([{band:5,official:5.5},{band:6,official:7.5}]);
+ assert.equal(fit.offset,1);assert.equal(fit.n,2);
+ const p=Array(19).fill(0);p[14]=100;
+ const result=applyBandCalibration(7,p,fit);
+ assert.equal(result.band,8);assert.equal(result.probabilities[15],50);assert.equal(result.probabilities[17],50);assert.equal(p[14],100);assert.equal(fitBandCalibration([]),null);
+});

@@ -1,11 +1,11 @@
 'use strict';
-const APP_VERSION = '2026-12-21-independent-examiner-trial';
+const APP_VERSION = '2026-12-21-split-calibration-trial';
 const CACHE_PREFIX = 'ielts-offline-app-';
 const APP_ASSETS = [
-  './index.html', './app.js?v=446', './styles.css?v=446', './manifest.webmanifest',
+  './index.html', './app.js?v=447', './styles.css?v=447', './manifest.webmanifest',
   './icon.svg', './icon-192.png', './icon-512.png', './apple-touch-icon.png',
-  './lib/training.js', './lib/ai.js?v=446', './lib/ai-contracts.js?v=446', './lib/sync.js', './lib/offline.js',
-  './ui/state.js?v=446', './ui/charts.js'
+  './lib/training.js', './lib/ai.js?v=447', './lib/ai-contracts.js?v=447', './lib/sync.js', './lib/offline.js',
+  './ui/state.js?v=447', './ui/charts.js'
 ];
 const BASE = new URL('./', self.location.href);
 const METADATA_URL = new URL('./__ielts_offline_manifest__', BASE).href;

@@ -1,4 +1,4 @@
-import {validateAIInput,validateTask,validateEvaluation,buildGenerationPrompt,buildEvaluationPrompt} from '../../../lib/ai-contracts.js';
+import {validateAIInput,validateTask,validateEvaluation,buildGenerationPrompt,buildEvaluationPrompt,mergeLockedCoaching} from '../../../lib/ai-contracts.js';
 
 const DEFAULT_ORIGINS = ['https://leileieeeeeeee.github.io','https://jamin-ielts-writing-studio.tender-vole-1653.chatgpt.site'];
 const SCORE_MODELS = new Set(['gpt-4.1','gpt-6.2-sol','gpt-6.3-astra']);
@@ -144,7 +144,7 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch,timeoutSignal=
       if(choice?.message?.refusal)return fail(422,'model_refusal','AI 未能处理本次材料，请检查题目或换一种表达。');
       if(choice?.finish_reason!=='stop')return fail(502,'incomplete_response','AI 返回不完整，请减少一次提交内容后重试。');
       const raw=JSON.parse(choice.message.content);
-      const result=action==='probe'?(raw.ok===true?{ok:true}:(()=>{throw Error('probe response invalid')})()):action==='generate'?validateTask(raw,input.source.task):validateEvaluation(raw,input);
+      const result=action==='probe'?(raw.ok===true?{ok:true}:(()=>{throw Error('probe response invalid')})()):action==='generate'?validateTask(raw,input.source.task):input.scoringProfile==='coach-v1'?mergeLockedCoaching(raw,input):validateEvaluation(raw,input);
       const usage=sanitizeUsage(data.usage);
       const returnedModel=typeof data.model==='string'&&SAFE_MODEL.test(data.model)?data.model:undefined;if(action==='probe'&&(!returnedModel||!(returnedModel===model||returnedModel.startsWith(model+'-20'))))return fail(502,'probe_model_mismatch','测速返回的模型与 Astra 不一致。');return json({result,model:returnedModel||model,providerElapsedMs,...(usage?{usage}:{})});
     } catch(error){if(providerSignal.aborted||error?.name==='TimeoutError'||error?.name==='AbortError')return timeoutFailure();return fail(502,'invalid_model_output','AI 返回的数据不完整或不符合题目要求，本次未保存为有效结果。请重试。');}
