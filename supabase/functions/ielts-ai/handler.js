@@ -114,7 +114,7 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch,timeoutSignal=
       if(!quotaResponse.ok)return fail(503,'quota_not_configured','AI 使用额度表尚未初始化，请先部署配套数据库迁移。');
       const quota=await quotaResponse.json();
       if(quota?.allowed!==true&&quota?.reason==='account')return fail(403,'ai_access_denied','当前账号尚未开通 AI 练习权限。');
-      if(!quota||quota.allowed!==true)return fail(429,'rate_limit',quota?.reason==='daily'?'今日 AI 练习请求已达到 30 次，请明天再试。':'一分钟内请求过多，请稍后再试。');
+      if(!quota||quota.allowed!==true)return fail(429,'rate_limit',quota?.reason==='daily'?('今日 AI 练习请求已达到'+(Number.isSafeInteger(quota.limit)&&quota.limit>0?' '+quota.limit+' 次':'每日上限')+'，请明天再试。'):'一分钟内请求过多，请稍后再试。');
     } catch{return fail(503,'quota_unavailable','暂时无法核对 AI 请求额度，请稍后重试。');}
     const prompt=action==='probe'?'Return exactly this JSON object and nothing else: {"ok":true}.':action==='generate'?buildGenerationPrompt(input.source):buildEvaluationPrompt(input);
     const content=[{type:'text',text:prompt}];
