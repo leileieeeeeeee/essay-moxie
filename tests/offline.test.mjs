@@ -140,13 +140,13 @@ test('service worker prepares only the app allowlist; cached navigation and modu
   const sw = worker();
   assert.equal((await sw.message('IELTS_OFFLINE_STATUS')).status.appReady, false); assert.equal(sw.calls.length, 0);
   const result = await sw.message('IELTS_PREPARE_OFFLINE');
-  assert.equal(result.ok, true); assert.equal(result.status.appReady, true); assert.equal(result.status.assetCount, 15);
+  assert.equal(result.ok, true); assert.equal(result.status.appReady, true); assert.equal(result.status.assetCount, 16);
   assert.ok(sw.calls.every(url => !/corpus|task1-|\.pdf|supabase|signin|auth/.test(url)));
   assert.ok(sw.calls.some(url => url.endsWith('/lib/offline.js')));
   const count = sw.calls.length;
   sw.setNetwork(() => new Response('You have been blocked', {status: 403}));
   assert.match(await (await sw.request('./', 'navigate')).text(), /ielts-offline-app:v1/);
-  assert.match(await (await sw.request('./app.js?v=448')).text(), /import /);
+  assert.match(await (await sw.request('./app.js?v=449')).text(), /import /);
   assert.equal(sw.calls.length, count);
   for (const path of ['./corpus.json', './assets/task1-01.png', './auth/login', 'https://provider.invalid/v1/chat/completions']) assert.equal(await sw.request(path), undefined);
 });
@@ -182,18 +182,19 @@ test('HTML disguised as JavaScript and redirected resources cannot enter the app
 
 test('a newer worker can serve the previous complete app while a replacement is not prepared', async () => {
   const sw = worker(); await sw.message('IELTS_PREPARE_OFFLINE');
-  const source = fs.readFileSync(root + 'sw.js', 'utf8').replace(/const APP_VERSION = '[^']+'/, "const APP_VERSION = 'test-next-version'").replaceAll('?v=448', '?v=449').replace("'./ui/state.js?v=449',", "'./lib/future-module.js', './ui/state.js?v=449',").replace("'./ui/charts.js'", "'./ui/renamed-charts.js'");
+  const source = fs.readFileSync(root + 'sw.js', 'utf8').replace(/const APP_VERSION = '[^']+'/, "const APP_VERSION = 'test-next-version'").replaceAll('?v=449', '?v=450').replace("'./ui/state.js?v=448',", "'./lib/future-module.js', './ui/state.js?v=448',").replace("'./ui/charts.js'", "'./ui/renamed-charts.js'");
   const updated = worker(sw.storage, source); updated.setNetwork(() => { throw new Error('Offline'); });
   const status = await updated.message('IELTS_OFFLINE_STATUS');
   assert.equal(status.status.appReady, true); assert.equal(status.status.updateAvailable, true);
-  assert.match(await (await updated.request('./', 'navigate')).text(), /app\.js\?v=448/);
-  assert.equal((await updated.request('./app.js?v=448')).status, 200); assert.equal(updated.calls.length, 0);
+  assert.match(await (await updated.request('./', 'navigate')).text(), /app\.js\?v=449/);
+  assert.equal((await updated.request('./app.js?v=449')).status, 200); assert.equal(updated.calls.length, 0);
   assert.equal((await updated.request('./ui/charts.js')).status, 200); assert.equal(updated.calls.length, 0);
   assert.equal((await updated.message('IELTS_PREPARE_OFFLINE')).ok, false);
   assert.equal((await updated.message('IELTS_OFFLINE_STATUS')).status.appReady, true);
   const calls = updated.calls.length;
-  assert.match(await (await updated.request('./', 'navigate')).text(), /app\.js\?v=448/);
-  assert.equal((await updated.request('./app.js?v=448')).status, 200); assert.equal(updated.calls.length, calls);
+  assert.match(await (await updated.request('./', 'navigate')).text(), /app\.js\?v=449/);
+  assert.equal((await updated.request('./app.js?v=449')).status, 200); assert.equal(updated.calls.length, calls);
   assert.equal((await updated.request('./ui/charts.js')).status, 200); assert.equal(updated.calls.length, calls);
 });
+
 
