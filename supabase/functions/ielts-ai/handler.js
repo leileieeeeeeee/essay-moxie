@@ -1,4 +1,4 @@
-import {validateAIInput,validateTask,validateEvaluation,buildGenerationPrompt,buildEvaluationPrompt,mergeLockedCoaching} from '../../../lib/ai-contracts.js';
+import {validateAIInput,validateTask,validateEvaluation,buildGenerationPrompt,buildEvaluationPrompt,mergeLockedCoaching,normalizeLabeledBandProbabilities} from '../../../lib/ai-contracts.js';
 
 const DEFAULT_ORIGINS = ['https://leileieeeeeeee.github.io','https://jamin-ielts-writing-studio.tender-vole-1653.chatgpt.site'];
 const SCORE_MODELS = new Set(['gpt-4.1','gpt-6.2-sol','gpt-6.3-astra']);
@@ -145,7 +145,7 @@ export function evaluationResponseFormat(model,input) {
   const code={type:'string',enum:[input.task===1?'TA':'TR','CC','LR','GRA']};
   const band={type:['number','null']};
   const teaching={summary:str,strengths:arr(str),priorities:arr(obj({type:{type:'string',enum:['error','logic','upgrade']},original:str,correction:str,reason:str})),revisedParagraph:str,nextExercise:str,limitations:arr(str)};
-  const scoring={evidenceSufficient:{type:'boolean'},estimatedBand:band,bandRange:{type:['array','null'],items:num},bandProbabilities:{type:['array','null'],items:{type:'integer'}},criteria:arr(obj({code,band,comment:str,evidence:arr(str)}))};
+  const scoring={evidenceSufficient:{type:'boolean'},estimatedBand:band,bandRange:{type:['array','null'],items:num},bandProbabilities:{type:['array','null'],items:obj({band:{type:'number',enum:Array.from({length:19},(_,i)=>i/2)},percent:{type:'integer'}})},criteria:arr(obj({code,band,comment:str,evidence:arr(str)}))};
   const logic={diagnosis:str,steps:arr(str),example:str};
   if(input.logicFrameworkVersion===1)logic.framework=obj({mainInsight:str,route:arr(str),rows:arr(obj({focus:str,recommended:str,actual:str,status:{type:'string',enum:['covered','partial','missing','inaccurate','unverified','alternative']},gap:str})),priority:str});
   const coaching=obj({targetBand:{type:'number',enum:[input.targetBand??8]},baselineBand:{type:'number',enum:[input.baselineBand??6.5]},gaps:arr(obj({code,gap:str,advice:str})),logic:obj(logic),stagePlan:str});
@@ -218,6 +218,11 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch,timeoutSignal=
       if(choice?.message?.refusal)return fail(422,'model_refusal','AI 未能处理本次材料，请检查题目或换一种表达。');
       if(choice?.finish_reason!=='stop')return fail(502,'incomplete_response','AI 返回不完整，请减少一次提交内容后重试。');
       const raw=JSON.parse(choice.message.content);
+      if(action==='evaluate'&&input.scoringProfile!=='coach-v1'&&raw&&typeof raw==='object'&&!Array.isArray(raw)){
+        const original=raw.bandProbabilities;
+        raw.bandProbabilities=normalizeLabeledBandProbabilities(original);
+        if(original!=null&&!raw.bandProbabilities)console.info(JSON.stringify({event:'ielts_probability_validation',profile:input.scoringProfile||'legacy',model,outcome:'invalid_labeled_distribution'}));
+      }
       let result;
       if(action==='evaluate'){
         try{result=input.scoringProfile==='coach-v1'?mergeLockedCoaching(raw,input):validateEvaluation(raw,input);}
@@ -227,7 +232,6 @@ export function createHandler(env={}, {fetchImpl=globalThis.fetch,timeoutSignal=
           catch(recovery){console.warn(JSON.stringify({event:'ielts_output_validation',action,model,profile:input.scoringProfile||'legacy',task:input.task,reason,recovery:safeValidationReason(recovery),outcome:'rejected'}));return fail(502,'invalid_model_output','模型已连接，但本次返回的核心评分或结果不完整。作文已保留；可切换 Sol 模型再试，或使用独立评分＋教练模式。');}
         }
       }else result=action==='probe'?(raw.ok===true?{ok:true}:(()=>{throw Error('probe response invalid')})()):validateTask(raw,input.source.task);
-      if(action==='evaluate'&&Array.isArray(result.bandProbabilities)&&typeof result.estimatedBand==='number'){const p=result.bandProbabilities;const most=p.indexOf(Math.max(...p))/2;if(Math.abs(most-result.estimatedBand)>1){result.bandProbabilities=null;result.limitations=[...new Set([...result.limitations,'模型概率分布与四项估分明显不一致，已隐藏不可靠的概率，不影响评分。'])].slice(0,20);}}
       const usage=sanitizeUsage(data.usage);
       const returnedModel=typeof data.model==='string'&&SAFE_MODEL.test(data.model)?data.model:undefined;if(action==='probe'&&(!returnedModel||!(returnedModel===model||returnedModel.startsWith(model+'-20'))))return fail(502,'probe_model_mismatch','测速返回的模型与 Astra 不一致。');return json({result,model:returnedModel||model,providerElapsedMs,...(usage?{usage}:{})});
     } catch(error){if(providerSignal.aborted||error?.name==='TimeoutError'||error?.name==='AbortError')return timeoutFailure();return fail(502,'invalid_model_output','AI 返回的数据不完整或不符合题目要求，本次未保存为有效结果。请重试。');}
