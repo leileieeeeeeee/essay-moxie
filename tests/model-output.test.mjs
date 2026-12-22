@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {recoverEvaluation,createHandler} from '../supabase/functions/ielts-ai/handler.js';
+const input={task:1,essay:'Rainfall rises during the monsoon and then falls, while temperature changes less.',targetBand:8,baselineBand:6.5};
+const core={evidenceSufficient:true,estimatedBand:6.25,bandRange:['6','7'],criteria:['ta','cc','lr','gra'].map((code,i)=>({code,band:['6','6.5','6','6.5'][i],comment:'有效理由',evidence:['Rainfall rises']})),summary:'有效点评',strengths:[],priorities:[],limitations:[],coaching:{targetBand:8,baselineBand:6.5,gaps:[{code:'TA',gap:'缺少关键比较',advice:'补充比较'}],logic:{diagnosis:'有效逻辑分析',steps:['One analytical step'],example:'Example'},stagePlan:'训练建议'}};
+test('format drift does not discard four real bands or valid coaching',()=>{const r=recoverEvaluation(core,input);assert.equal(r.estimatedBand,6.5);assert.equal(r.criteria[0].band,6);assert.equal(r.coaching.gaps[0].gap,'缺少关键比较');assert.match(r.coaching.gaps[1].gap,/未返回/);assert.equal(r.coaching.logic.diagnosis,'有效逻辑分析');assert.ok(r.limitations.some(x=>x.includes('未补造')));});
+test('missing criterion is not invented',()=>{assert.throws(()=>recoverEvaluation({...core,criteria:core.criteria.slice(0,3)},input),/invalid_criteria/);});
+test('invalid grade is not rounded or invented',()=>{assert.throws(()=>recoverEvaluation({...core,criteria:core.criteria.map((c,i)=>i?c:{...c,band:6.25})},input),/invalid_band/);});
+test('unreadable chart discards TA/total and retains other valid grades',()=>{const r=recoverEvaluation({...core,evidenceSufficient:false},input);assert.equal(r.estimatedBand,null);assert.equal(r.criteria[0].band,null);assert.equal(r.criteria[1].band,6.5);assert.equal(r.bandProbabilities,null);});
+test('wrong target feedback is not passed off as correct',()=>{const r=recoverEvaluation({...core,coaching:{...core.coaching,targetBand:9}},input);assert.match(r.coaching.logic.diagnosis,/未返回/);assert.equal(r.coaching.targetBand,8);});
+test('invalid evidence flag not assumed for Task 1',()=>{assert.throws(()=>recoverEvaluation({...core,evidenceSufficient:undefined},input),/invalid_evidence/);});
+test('invalid range falls back transparently, no estimated probabilities',()=>{const r=recoverEvaluation({...core,bandRange:[]},input);assert.deepEqual(r.bandRange,[6,7]);assert.equal(r.bandProbabilities,null);assert.ok(r.limitations.some(x=>x.includes('教学参考范围')));});
+test('coach phase locked grading stays unchanged',()=>{const locked=recoverEvaluation(core,input);const raw={...core,criteria:undefined,estimatedBand:9,coaching:{...core.coaching,gaps:[]}};const r=recoverEvaluation(raw,{...input,scoringProfile:'coach-v1',lockedEvaluation:locked});assert.equal(r.estimatedBand,locked.estimatedBand);assert.deepEqual(r.criteria,locked.criteria);});
+test('handler authenticates, reserves once, returns recovered grade on image chart',async()=>{let providerCalls=0,quotaCalls=0;const handler=createHandler({SUPABASE_URL:'https://test.invalid',SUPABASE_PUBLISHABLE_KEY:'sb_publishable_abcdefghijklmnopqrstuvwxyz',OPENAI_API_KEY:'mock',OPENAI_MODEL:'gpt-4.1-mini'},{fetchImpl:async(url)=>{if(url.endsWith('/auth/v1/user'))return Response.json({id:'test'});if(url.includes('/rpc/')){quotaCalls++;return Response.json({allowed:true});}providerCalls++;return Response.json({model:'gpt-4.1-mini',choices:[{finish_reason:'stop',message:{content:JSON.stringify(core)}}]});}});const response=await handler(new Request('https://test.invalid/functions/v1/ielts-ai',{method:'POST',headers:{Origin:'https://leileieeeeeeee.github.io',Authorization:'Bearer mock','Content-Type':'application/json'},body:JSON.stringify({action:'evaluate',input:{...input,prompt:'Describe this graph',chart:{type:'image',dataUrl:'data:image/png;base64,AAAA'}}})}));assert.equal(response.status,200);assert.equal((await response.json()).result.estimatedBand,6.5);assert.equal(quotaCalls,1);assert.equal(providerCalls,1);});
+import {evaluationResponseFormat} from '../supabase/functions/ielts-ai/handler.js';
+test('compatible model coach gets strict teaching schema and no grades',()=>{
+ const schema=evaluationResponseFormat('gpt-4.1-mini',{...input,scoringProfile:'coach-v1'}).json_schema;
+ assert.equal(schema.strict,true);assert.ok(schema.schema.required.includes('coaching'));assert.ok(!schema.schema.required.includes('criteria'));assert.deepEqual(schema.schema.properties.coaching.properties.targetBand.enum,[8]);
+});
+test('examiner schema excludes coaching and includes genuine criterion grades',()=>{
+ const schema=evaluationResponseFormat('gpt-4.1-mini',{...input,scoringProfile:'examiner-v1'}).json_schema.schema;
+ assert.ok(schema.required.includes('criteria'));assert.ok(!schema.required.includes('coaching'));
+});
+test('unknown model retains original response format',()=>assert.deepEqual(evaluationResponseFormat('gpt-6.2-sol',input),{type:'json_object'}));
